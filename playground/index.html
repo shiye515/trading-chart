@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TradingChart playground</title>
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+      }
+      .playground-chart {
+        width: 100%;
+        height: 100%;
+      }
+      .playground-scroll-test {
+        width: 100%;
+        min-height: 100%;
+      }
+      .playground-chart__instance {
+        width: 100%;
+        height: 100%;
+      }
+      .playground-scroll-test .playground-chart__instance {
+        height: 65vh;
+        min-height: 480px;
+      }
+      html:has(.playground-scroll-test),
+      body:has(.playground-scroll-test),
+      #root:has(.playground-scroll-test) {
+        height: auto;
+        min-height: 100%;
+      }
+      .playground-scroll-test__tail {
+        box-sizing: border-box;
+        min-height: 65vh;
+        padding: 24px;
+        background: #f3f3f3;
+        color: #0f0f0f;
+        font:
+          15px/1.5 -apple-system,
+          system-ui,
+          sans-serif;
+      }
+      #root:has(.tc-chart--dark) .playground-scroll-test__tail {
+        background: #1f1f1f;
+        color: #d1d4dc;
+      }
+      .theme-switch {
+        position: fixed;
+        z-index: 4;
+        top: 3px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border: 0;
+        border-radius: 5px;
+        color: #0f0f0f;
+        background: transparent;
+        cursor: pointer;
+      }
+      .theme-switch[aria-pressed='true'] {
+        color: #dbdbdb;
+      }
+      .demo-data-mode {
+        position: fixed;
+        z-index: 4;
+        top: 42px;
+        right: 8px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 6px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.92);
+        color: #0f0f0f;
+        font:
+          12px -apple-system,
+          system-ui,
+          sans-serif;
+      }
+      #root:has(.tc-chart--dark) .demo-data-mode {
+        background: rgba(30, 34, 45, 0.96);
+        color: #d1d4dc;
+      }
+      .demo-data-mode select {
+        max-width: 150px;
+        font: inherit;
+      }
+      .theme-switch:hover {
+        background: rgba(128, 128, 128, 0.15);
+      }
+      @media (max-width: 940px) {
+        .theme-switch {
+          top: auto;
+          bottom: 39px;
+          width: 28px;
+          height: 28px;
+          left: auto;
+          right: 15px;
+          transform: none;
+        }
+        #root:has(.is-axis-left) .theme-switch {
+          left: 76px;
+          right: auto;
+        }
+        #root:has(.is-axis-left):has(.is-left-hidden) .theme-switch {
+          left: 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

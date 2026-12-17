@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  id-token: write
+  pull-requests: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Create or publish the release
+        uses: changesets/action@v2
+        with:
+          version-script: pnpm exec changeset version
+          publish-script: pnpm build && pnpm exec changeset publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # When the NPM_TOKEN secret is set, npm authenticates with it.
+          # When it is empty, npm falls back to trusted publishing (OIDC),
+          # which requires the repository to be configured as a trusted
+          # publisher on npmjs.com and the id-token permission above.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

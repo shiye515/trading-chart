@@ -1,0 +1,119 @@
+schema: spec-driven
+
+# Shown to agents whenever they create artifacts or run apply/archive.
+# Keep only constraints that cannot be inferred by reading the code.
+context: |
+  Project: an open-source React component library for trading charts, written in
+  TypeScript and published to npm. Single package at the repository root:
+  source in `src/`, published build output in `dist/`.
+
+  Current goal: recreate the look and behaviour of the TradingView Advanced
+  Charts demo (https://charting-library.tradingview-widget.com/, v32 docs at
+  https://www.tradingview.com/charting-library-docs/v32/) with our own code,
+  step by step, driven by OpenSpec changes. The local acceptance target is a
+  playground app that behaves like that demo.
+
+  Hard constraints:
+  - 后续全部使用简体中文。语言分工（本条是对下面英文规则的澄清，两者配合使用）：
+    简体中文用于——与用户的对话，以及 OpenSpec 规划工件（proposal/design/
+    specs/tasks）中供人阅读的叙述内容；工具解析所需的固定结构标记保持英文
+    （"## Purpose"、"## ADDED Requirements"、"### Requirement:"、
+    "#### Scenario:" 及 WHEN/THEN 加粗标记）。
+    英文用于——代码、代码注释、commit message、面向公众的文档
+    （README/CONTRIBUTING/CHANGELOG 等）。
+  - Clean-room rule: reference the TradingView docs and demo for behaviour,
+    layout and interaction only. Never copy TradingView code, icons, images,
+    documentation text or branding. The library must not depend on, import,
+    fetch from, or call any TradingView code or service. Do not use the
+    TradingView name or logo in the product UI (the demo watermark becomes a
+    configurable, generic watermark).
+  - The npm package name is provisional until the owner confirms the scope.
+    Treat a rename as routine and update every place the name is referenced.
+  - React is a peer dependency and is never bundled into the published output.
+  - Never commit, push, tag or publish unless the user explicitly asks for it
+    in the current request. Never run `npm publish` or `changeset publish`
+    on a developer machine; publishing happens only in CI.
+
+  Roadmap for the chart goal (each phase is one or more OpenSpec changes,
+  proposed one at a time; later phases revisit earlier behaviour via
+  MODIFIED requirements instead of rewriting specs):
+  1. chart-core — Canvas 2D rendering engine: candlesticks + volume overlay,
+     price/time axes with adaptive ticks, crosshair with axis labels,
+     pan/zoom/pinch, bar/viewport model, minimal <TradingChart> API, built-in
+     synthetic demo datafeed, playground page (target: the demo's main pane).
+  2. Chart shell and core chart types (target: the demo's chrome and chart
+     area; three changes, proposed one at a time in this order):
+     - ui-shell — light/dark theme tokens, shell layout (top toolbar, legend,
+       left drawing-toolbar skeleton, bottom bar), menu primitive, interval
+       menu, range tabs, default visible range, fullscreen. Controls whose
+       engine or dialog lands in a later phase ship disabled with tooltips.
+     - series-styles — every chart style of the style menu rendered by the
+       engine (bars, hollow candles, HLC bars, line variants, area variants,
+       baseline, columns, high-low, Heikin Ashi) and a public chartStyle prop.
+     - scales — price-scale modes (regular/percent/log/indexed to 100),
+       auto-scale toggle, invert scale, scale on the left, the bottom-bar
+       % / log / auto toggles and the price-axis context menu.
+  3. datafeed-api — public datafeed interface (clean-room subset of the JS
+     datafeed semantics: onReady/searchSymbols/resolveSymbol/getBars/
+     subscribeBars/unsubscribeBars), resolution system built from 1-minute
+     base data, symbol metadata, streaming updates.
+  4. dialogs — indicator picker, symbol search, chart settings (4 tabs),
+     object tree, go-to date.
+  5. indicators — indicator framework (definition, computation, legend row,
+     overlay vs new pane, own price scale) + first batch (MA/EMA/RSI/MACD/BB).
+  6. drawings — drawing-tool framework + first batch (trend line, horizontal
+     line, ray, rectangle, …), magnets, selection/editing, object management.
+  7. features — sessions/extended hours, time zone selection, marks
+     (dividends/earnings), layout save/load, snapshots, quick search,
+     touch/mobile refinements.
+
+  Deliberately deferred (propose as separate changes before touching):
+  docs site, splitting into a monorepo, server-side chart storage.
+
+  Verified stack (2026-12-13, measured on this machine):
+  - pnpm 11.17.0 pinned via packageManager; Node 26 locally, CI matrix 22/24/26.
+  - TypeScript 7.0.2 native compiler. It removed moduleResolution "node10" and
+    ships no legacy JS compiler API, so typescript-eslint and tsup dts bundling
+    are unavailable by design.
+  - Vite 8.4.2 library mode; declarations by tsc --emitDeclarationOnly with
+    explicit .js relative imports; src/index.cts gives CJS consumers a .d.cts
+    entry. Inherent limitation: under Node16 resolution with skipLibCheck
+    disabled, the CJS declaration chain reports TS1479 because ./index.js
+    inside index.d.cts maps to the ESM-format index.d.ts. attw is green in
+    all four modes and NodeNext passes strict; do not "fix" this by dropping
+    index.cts.
+  - Vitest 5.1.2 (unit: jsdom + Testing Library; package: real Node through
+    the exports map), oxlint 1.97.0, Prettier 3.10.2, Changesets 3.2.0,
+    husky 9 / lint-staged 17 / commitlint 21.
+  - The GitHub Actions workflows are unverified until the repository is
+    pushed and the first run passes.
+
+rules:
+  proposal:
+    - State the package name and whether the published manifest or public API changes.
+    - Keep it under 300 words and list explicit Non-Goals.
+  design:
+    - Record each tool or dependency choice together with the alternative it was
+      chosen over, so later changes can revisit the decision.
+    - Verify behavioural claims by running them in a scratch project instead of
+      assuming, and state what was not verified.
+  specs:
+    - Describe behaviour only. Component behaviour lives under `components/<name>`;
+      the published package contract lives under `packaging/*`.
+    - Tooling and process rules (quality gates, releases, commit policy) belong in
+      this file and in AGENTS.md, not in specs.
+    - Write requirements as testable statements, each with at least one scenario.
+  tasks:
+    - Every task names the file or command it produces or runs.
+    - End with a verification task that runs `pnpm check`.
+    - A change to the published package or its public API must include adding a changeset.
+
+operations:
+  apply:
+    guidance:
+      - Mark a task complete only after the command or check it names has actually been run and passed.
+      - GitHub Actions workflows cannot be executed locally; validate the YAML and state clearly
+        that the workflows are unverified until the first push.
+  archive:
+    guidance:
+      - Before syncing, confirm each delta spec still matches what was implemented.

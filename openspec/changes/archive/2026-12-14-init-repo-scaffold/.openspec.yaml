@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-13
+goal: Validate the basic build pipeline end to end with a hello-world
+  placeholder component

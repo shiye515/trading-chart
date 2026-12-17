@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@arethetypeswrong/cli@0.18.6'
