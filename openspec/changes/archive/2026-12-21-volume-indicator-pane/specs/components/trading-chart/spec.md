@@ -1,0 +1,56 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: 指标定义与配置 API
+包根 SHALL 导出 `IndicatorDefinition`、`IndicatorInput`、`IndicatorPlot`、`IndicatorPoint`、`IndicatorConfig` 和指标模板存储相关类型。图表 SHALL 接受 `indicatorDefinitions`、`indicators`、`defaultIndicators`、`onIndicatorsChange` 与可选的 `indicatorTemplateStorage` 属性；省略模板存储时使用浏览器 localStorage，传入 `null` 时禁用，传入适配器时使用该适配器。省略定义时注册六种内置指标。
+
+#### Scenario: 内置定义
+- **WHEN** 以默认属性打开 Indicators
+- **THEN** 选择器列出 SMA、EMA、RSI、MACD、Bollinger Bands 和 Volume 的唯一 id、名称及副图或叠加分类
+
+#### Scenario: 自定义定义
+- **WHEN** 注册一个定义唯一 id、输入参数和 calculate 的自定义指标
+- **THEN** 选择器列出该项，并按其输出定义显示图形
+
+#### Scenario: 非法定义
+- **WHEN** 注册重复 id、缺少输出 plot 或无法计算的定义
+- **THEN** 无效定义不显示于选择器，不阻止其他合法定义使用
+
+#### Scenario: 模板存储选择
+- **WHEN** 省略 `indicatorTemplateStorage`、传入自定义适配器或传入 `null`
+- **THEN** 分别使用浏览器 localStorage、自定义适配器或禁用模板功能
+
+### Requirement: 内置指标计算
+内置 SMA/EMA 默认长度为 9，RSI 为 14，MACD 为 12/26/9，Bollinger Bands 为 20/2；Volume 不需要输入参数。SMA 使用收盘简单平均；EMA 以首个完整周期 SMA 为种子并使用 `2/(n+1)`；RSI 使用 Wilder 平滑；MACD 使用快慢 EMA 差及信号 EMA；布林带使用周期均值和总体标准差；Volume 输出当前原始成交量并按源 K 线收盘方向分入上涨或下跌列。预热不足处 SHALL 返回空值，输出时间顺序与输入一一对应，不修改输入。
+
+#### Scenario: 预热和数值稳定
+- **WHEN** 以不足 26 根数据计算 MACD，且以恒定收盘价计算 RSI
+- **THEN** 未预热的值为空，RSI 在变动为零时为 50，所有有限结果均不为无穷值
+
+#### Scenario: 直播修订
+- **WHEN** 同一时间的最新 K 线被 feed 修订
+- **THEN** 受影响的指标数值随当前 OHLCV 重算，不新增重复时间点
+
+#### Scenario: Volume direction and source values
+- **WHEN** 计算上涨、下跌或平收的 K 线 Volume
+- **THEN** 完整成交量只出现在相应方向的 histogram 列；平收归为上涨色，原始成交量数值不被归一化
+
+### Requirement: 指标叠加与副图布局
+SMA、EMA 与 Bollinger Bands SHALL 叠加于价格主图并使用主图统一的价格映射。RSI、MACD 与 Volume SHALL 各自拥有独立副图和自动数值轴；Volume SHALL 以从零基线延伸的直方图显示，按源 OHLC 收盘方向区分上涨色和下跌色。所有窗格共享横向时间视野、周期切换与十字光标时间位置。副图 SHALL 可见且仅在存在对应实例时占用空间。
+
+#### Scenario: 主图叠加
+- **WHEN** 添加 EMA 与 Bollinger Bands
+- **THEN** 两个指标绘制于价格窗格内且不覆盖蜡烛和成交量的视觉层级
+
+#### Scenario: 多个副图
+- **WHEN** 同时添加 RSI 和 MACD
+- **THEN** 显示两个纵向堆叠的副图，每个窗格具有自己的数值刻度和图例
+
+#### Scenario: 横向联动
+- **WHEN** 平移、缩放或切换周期
+- **THEN** 所有副图与价格主图显示相同时间范围
+
+#### Scenario: Volume histogram pane
+- **WHEN** 添加 Volume 指标
+- **THEN** 显示独立成交量刻度的副图；上涨和平收柱使用上涨色，下跌柱使用下跌色，主图原有成交量叠加保持不变

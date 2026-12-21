@@ -14,7 +14,12 @@ import { scaleTicks, timeTicks } from './ticks.js'
 import type { PriceTick, TimeTick } from './ticks.js'
 import { CHART_LAYOUT as L } from './defaults.js'
 import type { ChartTheme } from './theme.js'
-import { priceRangeForStyle, type ChartStyle } from './seriesStyles.js'
+import {
+  priceRangeForStyle,
+  type ChartStyle,
+  type KagiPathPoint,
+  type PointAndFigureSeries,
+} from './seriesStyles.js'
 import {
   normalizeComparisonSeries,
   type ComparisonSeries,
@@ -33,6 +38,8 @@ import { formatMeasurementLabel, measureRange } from './measurement.js'
 import type { MeasurementState } from './measurement.js'
 import { formatTimeLabel, hasRepeatedLocalTime } from './timeZones.js'
 import type { ChartMark, TimescaleMark } from './datafeed.js'
+import type { PriceAlert } from './priceAlerts.js'
+import { calculateVisibleVolumeProfile } from './volumeProfile.js'
 
 const TAG_HEIGHT = 18
 const MARK_SIZE = 18
@@ -59,10 +66,15 @@ export function computeGeometry(
   side: PriceScaleState['side'] = 'right',
   separatePaneCount = 0,
   timescaleMarkCount = 0,
+  paneHeightRatios?: readonly number[],
 ): ChartGeometry {
   const markHeight = timescaleMarkCount > 0 ? L.timescaleMarkHeight : 0
   const total = height - L.timeAxisHeight - markHeight
-  const layout = layoutIndicatorPanes(total, separatePaneCount)
+  const layout = layoutIndicatorPanes(
+    total,
+    separatePaneCount,
+    paneHeightRatios,
+  )
   return {
     width,
     height,
@@ -92,7 +104,22 @@ export function createViewportBounds(
 
 export interface MainRenderInput {
   bars: readonly Bar[]
+  showVolumeOverlay?: boolean
+  showHorizontalGrid?: boolean
+  showVerticalGrid?: boolean
+  showLastPriceLine?: boolean
+  crosshairColor?: string
+  crosshairLineStyle?: 'solid' | 'dashed' | 'dotted'
+  /** Automatic raw-price decimals from resolved minMove/priceScale metadata. */
+  symbolPricePrecision?: number
+  /** Raw primary bars before display-style transformations, when available. */
+  sourceBars?: readonly Bar[]
+  pricePrecision?: number
+  watermark?: string
+  priceAlerts?: readonly PriceAlert[]
   chartStyle?: ChartStyle
+  kagiPath?: readonly KagiPathPoint[]
+  pointAndFigure?: PointAndFigureSeries
   priceScale?: PriceScaleState
   viewport: ViewportState
   geometry: ChartGeometry
@@ -110,6 +137,8 @@ export interface MainRenderInput {
 export interface OverlayRenderInput extends MainRenderInput {
   /** Pointer position in canvas CSS pixels, or null when the pointer is away. */
   crosshair: { x: number; y: number } | null
+  /** External synchronized crosshair x in canvas CSS pixels; draws vertical only. */
+  syncedCrosshairX?: number | null
   measurement?: MeasurementState | null
 }
 
@@ -139,9 +168,24 @@ const font = (theme: ChartTheme, bold: boolean): string =>
   `${bold ? 'bold ' : ''}${L.fontSize}px ${theme.fontFamily}`
 
 /** Formats prices with two decimals, more when the tick step is fine. */
-export function formatPrice(value: number, step: number): string {
-  const decimals =
-    step >= 1 ? 2 : Math.min(6, Math.max(2, Math.ceil(-Math.log10(step)) + 1))
+const isValidPricePrecision = (
+  precision: number | undefined,
+): precision is number =>
+  Number.isInteger(precision) &&
+  precision !== undefined &&
+  precision >= 0 &&
+  precision <= 10
+
+export function formatPrice(
+  value: number,
+  step: number,
+  precision?: number,
+): string {
+  const decimals = isValidPricePrecision(precision)
+    ? precision
+    : step >= 1
+      ? 2
+      : Math.min(6, Math.max(2, Math.ceil(-Math.log10(step)) + 1))
   return value.toFixed(decimals)
 }
 
@@ -154,9 +198,19 @@ function visibleScale(input: MainRenderInput) {
     geometry.plotWidth,
   )
   if (last < first) return null
-  const range = priceRangeForStyle(bars.slice(first, last + 1), chartStyle)
+  const range =
+    chartStyle === 'kagi'
+      ? (priceRangeForKagiPath(input.kagiPath, first, last) ??
+        priceRangeForStyle(bars.slice(first, last + 1), chartStyle))
+      : priceRangeForStyle(bars.slice(first, last + 1), chartStyle)
   const comparisonLines = (input.comparisons ?? []).map((comparison) =>
     normalizeComparisonSeries(bars, comparison, first, last),
+  )
+  const projectionFirst = Math.ceil(
+    indexAtX(0, bars.length - 1, viewport, geometry.plotWidth),
+  )
+  const projectionLast = Math.floor(
+    indexAtX(geometry.plotWidth, bars.length - 1, viewport, geometry.plotWidth),
   )
   if (range) {
     for (const comparison of comparisonLines) {
@@ -170,7 +224,28 @@ function visibleScale(input: MainRenderInput) {
     for (const indicator of input.indicators ?? []) {
       if (indicator.definition.pane !== 'overlay') continue
       for (const plot of indicator.definition.plots) {
-        for (let index = first; index <= last; index += 1) {
+        const ichimoku = indicator.definition.id === 'ichimokuCloud'
+        const displacement = ichimoku
+          ? Math.max(
+              1,
+              Math.min(
+                500,
+                Math.floor(indicator.config.inputs.displacement ?? 26),
+              ),
+            )
+          : 0
+        const projection =
+          ichimoku && (plot.id === 'spanA' || plot.id === 'spanB')
+            ? [projectionFirst - displacement, projectionLast - displacement]
+            : ichimoku && plot.id === 'chikou'
+              ? [projectionFirst + displacement, projectionLast + displacement]
+              : [first, last]
+        const sourceFirst = Math.max(
+          ichimoku && plot.id === 'chikou' ? displacement : 0,
+          Math.ceil(projection[0]!),
+        )
+        const sourceLast = Math.min(bars.length - 1, Math.floor(projection[1]!))
+        for (let index = sourceFirst; index <= sourceLast; index += 1) {
           const value = indicator.points[index]?.values[plot.id]
           if (typeof value !== 'number' || !Number.isFinite(value)) continue
           if (input.priceScale?.mode === 'log' && value <= 0) continue
@@ -196,6 +271,36 @@ export function getPriceScaleInfo(input: MainRenderInput) {
     canRelative: scale?.canRelative ?? false,
     range: scale?.range ?? null,
   }
+}
+
+function priceRangeForKagiPath(
+  points: readonly KagiPathPoint[] | undefined,
+  first: number,
+  last: number,
+): { min: number; max: number } | null {
+  if (!points?.length) return null
+  let previous: KagiPathPoint | null = null
+  let min = Number.POSITIVE_INFINITY
+  let max = Number.NEGATIVE_INFINITY
+  let hasVisiblePoint = false
+  const include = (price: number) => {
+    if (!Number.isFinite(price)) return
+    min = Math.min(min, price)
+    max = Math.max(max, price)
+  }
+  for (const point of points) {
+    if (point.sourceIndex < first) {
+      previous = point
+      continue
+    }
+    if (point.sourceIndex > last) break
+    if (previous) include(previous.price)
+    include(point.price)
+    hasVisiblePoint = true
+    previous = point
+  }
+  if (!hasVisiblePoint && previous) include(previous.price)
+  return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null
 }
 
 export function prepareScene(input: MainRenderInput): Scene | null {
@@ -330,10 +435,27 @@ export function positionMarks(
 function priceLabel(scene: Scene, price: number): string {
   const value = scene.scale.labelValue(price)
   const suffix = scene.scale.mode === 'percent' ? '%' : ''
-  const text = formatPrice(value, scene.step).replace(/^-0\.0+$/, (match) =>
-    match.slice(1),
+  const hasExplicitPrecision = isValidPricePrecision(scene.pricePrecision)
+  const useSymbolPrecision =
+    !hasExplicitPrecision &&
+    (scene.scale.mode === 'regular' || scene.scale.mode === 'log') &&
+    isValidPricePrecision(scene.symbolPricePrecision)
+  const precision = hasExplicitPrecision
+    ? scene.pricePrecision
+    : useSymbolPrecision
+      ? scene.symbolPricePrecision
+      : undefined
+  const text = formatPrice(value, scene.step, precision).replace(
+    /^-0(?:\.0+)?$/,
+    (match) => match.slice(1),
   )
-  if (value !== 0 && Number(text) === 0 && Math.abs(value) > scene.step * 1e-8)
+  if (
+    !hasExplicitPrecision &&
+    !useSymbolPrecision &&
+    value !== 0 &&
+    Number(text) === 0 &&
+    Math.abs(value) > scene.step * 1e-8
+  )
     return value.toExponential(2) + suffix
   return text + suffix
 }
@@ -359,6 +481,33 @@ function drawPriceTag(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(text, left + width / 2, y, width - 4)
+}
+
+function drawPriceAlerts(ctx: CanvasRenderingContext2D, scene: Scene): void {
+  if (!scene.priceAlerts?.length) return
+  const { geometry, theme } = scene
+  for (const alert of scene.priceAlerts) {
+    if (alert.status !== 'active') continue
+    const row = scene.y(alert.price)
+    if (!Number.isFinite(row) || row < 0 || row > geometry.plotHeight) continue
+    const color =
+      alert.direction === 'up'
+        ? theme.upColor
+        : alert.direction === 'down'
+          ? theme.downColor
+          : theme.axisMajorColor
+    ctx.save()
+    ctx.strokeStyle = color
+    ctx.globalAlpha = 0.8
+    ctx.lineWidth = 1.25
+    ctx.setLineDash([6, 4])
+    ctx.beginPath()
+    ctx.moveTo(geometry.plotX, Math.round(row) + 0.5)
+    ctx.lineTo(geometry.plotX + geometry.plotWidth, Math.round(row) + 0.5)
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.restore()
+  }
 }
 
 function drawTimeTag(
@@ -432,12 +581,28 @@ function drawPriceBars(
     x,
     y,
   } = scene
+  if (style === 'pointAndFigure') {
+    drawPointAndFigure(ctx, scene)
+    return
+  }
+  if (style === 'kagi') {
+    drawKagiPath(ctx, scene)
+    return
+  }
   if (style === 'highLow') {
     ctx.font = font(theme, false)
     ctx.textAlign = 'center'
   }
   for (let i = first; i <= last; i += 1) {
     const bar = bars[i]
+    if (
+      style === 'lineBreak' &&
+      bar.volume === 0 &&
+      bar.open === bar.close &&
+      bar.high === bar.close &&
+      bar.low === bar.close
+    )
+      continue
     const centre = x(i)
     const left = centre - width / 2
     const close = y(bar.close)
@@ -479,6 +644,10 @@ function drawPriceBars(
     }
     const top = Math.min(open, close)
     const bodyHeight = Math.max(1, Math.abs(open - close))
+    if (style === 'lineBreak' || style === 'renko') {
+      ctx.fillRect(left, top, width, bodyHeight)
+      continue
+    }
     if (style === 'hollowCandles' && bar.close >= bar.open) {
       // Leave the interior transparent, including the gap between the wicks.
       ctx.fillRect(centre - 0.5, high, 1, top - high)
@@ -489,6 +658,102 @@ function drawPriceBars(
     } else {
       ctx.fillRect(centre - 0.5, high, 1, height)
       ctx.fillRect(left, top, width, bodyHeight)
+    }
+  }
+}
+
+function drawKagiPath(ctx: CanvasRenderingContext2D, scene: Scene): void {
+  let previous: KagiPathPoint | null = null
+  for (const point of scene.kagiPath ?? []) {
+    if (point.sourceIndex < scene.first) {
+      previous = point
+      continue
+    }
+    if (point.sourceIndex > scene.last) break
+    if (previous) {
+      const startX = scene.x(previous.sourceIndex)
+      const endX = scene.x(point.sourceIndex)
+      const startY = scene.y(previous.price)
+      const endY = scene.y(point.price)
+      ctx.strokeStyle =
+        point.direction > 0
+          ? scene.theme.upColor
+          : point.direction < 0
+            ? scene.theme.downColor
+            : scene.theme.lineColor
+      ctx.lineWidth = point.weight === 'thick' ? 2.5 : 1.25
+      ctx.beginPath()
+      ctx.moveTo(startX, startY)
+      ctx.lineTo(endX, startY)
+      if (endY !== startY) ctx.lineTo(endX, endY)
+      ctx.stroke()
+    }
+    previous = point
+  }
+}
+
+function drawPointAndFigure(ctx: CanvasRenderingContext2D, scene: Scene): void {
+  const series = scene.pointAndFigure
+  if (!series || series.anchor === null || series.boxSize === null) return
+  const topPrice = scene.scale.fromY(0)
+  const bottomPrice = scene.scale.fromY(scene.geometry.plotHeight)
+  const visibleLow = Math.ceil(
+    (Math.min(topPrice, bottomPrice) - series.anchor) / series.boxSize,
+  )
+  const visibleHigh = Math.floor(
+    (Math.max(topPrice, bottomPrice) - series.anchor) / series.boxSize,
+  )
+  if (!Number.isSafeInteger(visibleLow) || !Number.isSafeInteger(visibleHigh))
+    return
+  const maximumMarks = Math.max(1, Math.ceil(scene.geometry.plotHeight / 3))
+  const halfWidth = Math.min(6, Math.max(2, scene.viewport.barSpacing * 0.32))
+
+  for (
+    let columnIndex = scene.first;
+    columnIndex <= scene.last;
+    columnIndex += 1
+  ) {
+    const column = series.columns[columnIndex]
+    if (!column) continue
+    const lowLevel = Math.max(
+      Math.min(column.startLevel, column.endLevel),
+      visibleLow,
+    )
+    const highLevel = Math.min(
+      Math.max(column.startLevel, column.endLevel),
+      visibleHigh,
+    )
+    if (lowLevel > highLevel) continue
+    const count = highLevel - lowLevel + 1
+    const stride = Math.max(1, Math.ceil(count / maximumMarks))
+    const firstLevel = column.direction === 'X' ? lowLevel : highLevel
+    const lastLevel = column.direction === 'X' ? highLevel : lowLevel
+    const levelStep = column.direction === 'X' ? stride : -stride
+    const x = scene.x(columnIndex)
+
+    for (
+      let level = firstLevel;
+      column.direction === 'X' ? level <= lastLevel : level >= lastLevel;
+      level += levelStep
+    ) {
+      const price = series.anchor + level * series.boxSize
+      const y = scene.y(price)
+      const nextY = scene.y(price + series.boxSize)
+      const halfHeight = Math.max(2, Math.min(5, Math.abs(nextY - y) * 0.35))
+      ctx.strokeStyle =
+        column.direction === 'X' ? scene.theme.upColor : scene.theme.downColor
+      ctx.lineWidth = 1.25
+      ctx.beginPath()
+      if (column.direction === 'X') {
+        ctx.moveTo(x - halfWidth, y - halfHeight)
+        ctx.lineTo(x + halfWidth, y + halfHeight)
+        ctx.moveTo(x - halfWidth, y + halfHeight)
+        ctx.lineTo(x + halfWidth, y - halfHeight)
+      } else {
+        const radius = Math.max(2, Math.min(halfWidth, halfHeight))
+        ctx.arc(x, y, radius, 0, Math.PI * 2)
+      }
+      ctx.stroke()
     }
   }
 }
@@ -589,6 +854,163 @@ function drawContinuous(ctx: CanvasRenderingContext2D, scene: Scene): void {
 }
 
 /** Draw indicator plots using a prepared scene's shared x and price mappings. */
+function drawIchimokuPlots(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  indicator: IndicatorResult,
+) {
+  const displacement = Math.max(
+    1,
+    Math.min(500, Math.floor(indicator.config.inputs.displacement ?? 26)),
+  )
+  const { bars, geometry, scale, x, y } = scene
+  const firstVisible = Math.ceil(
+    indexAtX(0, bars.length - 1, scene.viewport, geometry.plotWidth),
+  )
+  const lastVisible = Math.floor(
+    indexAtX(
+      geometry.plotWidth,
+      bars.length - 1,
+      scene.viewport,
+      geometry.plotWidth,
+    ),
+  )
+  const valueAt = (index: number, plotId: string): number | null => {
+    const value = indicator.points[index]?.values[plotId]
+    return typeof value === 'number' &&
+      Number.isFinite(value) &&
+      (scale.mode !== 'log' || value > 0)
+      ? value
+      : null
+  }
+  const drawLine = (plotId: string, shift: number, color: string) => {
+    const start = Math.max(
+      plotId === 'chikou' ? displacement : 0,
+      Math.ceil(firstVisible - shift),
+    )
+    const end = Math.min(bars.length - 1, Math.floor(lastVisible - shift))
+    ctx.strokeStyle = color
+    ctx.lineWidth = 1.5
+    ctx.lineJoin = 'round'
+    let drawing = false
+    for (let index = start; index <= end; index++) {
+      const value = valueAt(index, plotId)
+      if (value === null) {
+        if (drawing) ctx.stroke()
+        drawing = false
+        continue
+      }
+      const targetIndex = index + shift
+      if (!drawing) {
+        ctx.beginPath()
+        ctx.moveTo(x(targetIndex), y(value))
+        drawing = true
+      } else {
+        ctx.lineTo(x(targetIndex), y(value))
+      }
+    }
+    if (drawing) ctx.stroke()
+  }
+
+  const cloudStart = Math.max(1, Math.ceil(firstVisible - displacement))
+  const cloudEnd = Math.min(
+    bars.length - 1,
+    Math.floor(lastVisible - displacement),
+  )
+  for (let index = cloudStart; index <= cloudEnd; index++) {
+    const previousA = valueAt(index - 1, 'spanA')
+    const previousB = valueAt(index - 1, 'spanB')
+    const currentA = valueAt(index, 'spanA')
+    const currentB = valueAt(index, 'spanB')
+    if (
+      previousA === null ||
+      previousB === null ||
+      currentA === null ||
+      currentB === null
+    )
+      continue
+    ctx.fillStyle =
+      previousA + currentA >= previousB + currentB
+        ? scene.theme.upFillColor
+        : scene.theme.downFillColor
+    ctx.beginPath()
+    ctx.moveTo(x(index - 1 + displacement), y(previousA))
+    ctx.lineTo(x(index + displacement), y(currentA))
+    ctx.lineTo(x(index + displacement), y(currentB))
+    ctx.lineTo(x(index - 1 + displacement), y(previousB))
+    ctx.closePath()
+    ctx.fill()
+  }
+  drawLine('tenkan', 0, '#2962ff')
+  drawLine('kijun', 0, '#f23645')
+  drawLine('spanA', displacement, scene.theme.upColor)
+  drawLine('spanB', displacement, scene.theme.downColor)
+  drawLine('chikou', -displacement, '#8e24aa')
+}
+
+function drawVisibleVolumeProfile(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  indicator: IndicatorResult,
+): void {
+  const displayFirst = scene.bars[scene.first]
+  const displayLast = scene.bars[scene.last]
+  const sourceBars = scene.sourceBars ?? scene.bars
+  if (!displayFirst || !displayLast) return
+  const visibleBars = sourceBars.filter(
+    (bar) => bar.time >= displayFirst.time && bar.time <= displayLast.time,
+  )
+  const profile = calculateVisibleVolumeProfile(
+    visibleBars,
+    indicator.config.inputs.rows ?? 24,
+    indicator.config.inputs.valueAreaPercent ?? 70,
+  )
+  if (!profile) return
+  const maxVolume = Math.max(...profile.rows.map((row) => row.totalVolume))
+  if (!(maxVolume > 0)) return
+  const profileWidth = scene.geometry.plotWidth * 0.3
+  const right = scene.geometry.plotX + scene.geometry.plotWidth
+  for (const row of profile.rows) {
+    if (row.totalVolume <= 0) continue
+    const totalWidth = (row.totalVolume / maxVolume) * profileWidth
+    const upWidth = (row.upVolume / row.totalVolume) * totalWidth
+    const downWidth = totalWidth - upWidth
+    const top = Math.min(scene.y(row.high), scene.y(row.low))
+    const bottom = Math.max(scene.y(row.high), scene.y(row.low))
+    const height = Math.max(1, bottom - top)
+    const left = right - totalWidth
+    if (upWidth > 0) {
+      ctx.fillStyle = scene.theme.volumeUpColor
+      ctx.fillRect(left, top, upWidth, height)
+    }
+    if (downWidth > 0) {
+      ctx.fillStyle = scene.theme.volumeDownColor
+      ctx.fillRect(left + upWidth, top, downWidth, height)
+    }
+    if (row.index === profile.pocIndex) {
+      ctx.strokeStyle = scene.theme.axisMajorColor
+      ctx.lineWidth = 1.5
+      ctx.strokeRect(left, top, totalWidth, height)
+    }
+  }
+  const valueAreaTop = profile.rows[profile.valueAreaHighIndex]?.high
+  const valueAreaBottom = profile.rows[profile.valueAreaLowIndex]?.low
+  if (valueAreaTop === undefined || valueAreaBottom === undefined) return
+  ctx.save()
+  ctx.strokeStyle = scene.theme.axisMajorColor
+  ctx.lineWidth = 1
+  ctx.setLineDash([3, 3])
+  for (const price of [valueAreaTop, valueAreaBottom]) {
+    const row = Math.round(scene.y(price)) + 0.5
+    ctx.beginPath()
+    ctx.moveTo(right - profileWidth, row)
+    ctx.lineTo(right, row)
+    ctx.stroke()
+  }
+  ctx.setLineDash([])
+  ctx.restore()
+}
+
 export function drawIndicatorPlots(
   ctx: CanvasRenderingContext2D,
   scene: Scene,
@@ -601,6 +1023,14 @@ export function drawIndicatorPlots(
   ctx.rect(geometry.plotX, 0, geometry.plotWidth, geometry.plotHeight)
   ctx.clip()
   for (const indicator of indicators) {
+    if (indicator.definition.id === 'ichimokuCloud') {
+      drawIchimokuPlots(ctx, scene, indicator)
+      continue
+    }
+    if (indicator.definition.id === 'volumeProfileVisibleRange') {
+      drawVisibleVolumeProfile(ctx, scene, indicator)
+      continue
+    }
     for (const plot of indicator.definition.plots) {
       ctx.save()
       ctx.strokeStyle = plot.color
@@ -717,18 +1147,23 @@ export function renderMain(
   ctx.lineWidth = 1
   ctx.setLineDash([1, 2])
   ctx.beginPath()
-  for (const tick of priceTickList) {
-    const row = Math.round(y(tick.value)) + 0.5
-    ctx.moveTo(plot.plotX, row)
-    ctx.lineTo(end, row)
+  if (input.showHorizontalGrid !== false) {
+    for (const tick of priceTickList) {
+      const row = Math.round(y(tick.value)) + 0.5
+      ctx.moveTo(plot.plotX, row)
+      ctx.lineTo(end, row)
+    }
   }
-  for (const tick of timeTickList) {
-    const column = Math.round(x(tick.index)) + 0.5
-    if (column < plot.plotX + 0.5 || column > end) continue
-    ctx.moveTo(column, 0)
-    ctx.lineTo(column, plot.plotTotalHeight)
+  if (input.showVerticalGrid !== false) {
+    for (const tick of timeTickList) {
+      const column = Math.round(x(tick.index)) + 0.5
+      if (column < plot.plotX + 0.5 || column > end) continue
+      ctx.moveTo(column, 0)
+      ctx.lineTo(column, plot.plotTotalHeight)
+    }
   }
-  ctx.stroke()
+  if (input.showHorizontalGrid !== false || input.showVerticalGrid !== false)
+    ctx.stroke()
   ctx.setLineDash([])
 
   // Clip both layers together, then restore before drawing the axis tags.
@@ -738,7 +1173,7 @@ export function renderMain(
   ctx.clip()
   const bodyWidth = Math.max(1, scene.viewport.barSpacing * L.bodyWidthRatio)
   const maxVolume = volumeMaxOf(bars.slice(scene.first, scene.last + 1))
-  if (maxVolume > 0) {
+  if (input.showVolumeOverlay !== false && maxVolume > 0) {
     for (let i = scene.first; i <= scene.last; i += 1) {
       const bar = bars[i]
       const centre = x(i)
@@ -779,6 +1214,10 @@ export function renderMain(
   if (scene.drawings?.length || scene.drawingPreview) {
     drawDrawings(ctx, {
       bars,
+      sourceBars: input.sourceBars,
+      pricePrecision: isValidPricePrecision(input.pricePrecision)
+        ? input.pricePrecision
+        : input.symbolPricePrecision,
       viewport: scene.viewport,
       geometry: plot,
       scale: scene.scale,
@@ -789,6 +1228,24 @@ export function renderMain(
       hideAll: scene.hideDrawings,
       lockAll: scene.lockAllDrawings,
     })
+  }
+  if (input.watermark) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(plot.plotX, 0, plot.plotWidth, plot.plotHeight)
+    ctx.clip()
+    ctx.fillStyle = theme.axisMinorColor
+    ctx.globalAlpha = 0.28
+    ctx.font = font(theme, true)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(
+      input.watermark,
+      plot.plotX + plot.plotWidth / 2,
+      plot.plotHeight / 2,
+      Math.max(0, plot.plotWidth - 24),
+    )
+    ctx.restore()
   }
   ctx.restore()
 
@@ -812,11 +1269,13 @@ export function renderMain(
     })
   }
 
+  drawPriceAlerts(ctx, scene)
+
   // Last close: dashed line across the plot plus a tag on the price axis.
   const lastBar = bars[bars.length - 1]
   const lastY = y(lastBar.close)
   const tagVisible = lastY >= 0 && lastY <= plot.plotHeight
-  if (tagVisible) {
+  if (input.showLastPriceLine !== false && tagVisible) {
     const color = priceColor(scene, bars.length - 1)
     ctx.strokeStyle = color
     ctx.setLineDash([1, 3])
@@ -877,14 +1336,57 @@ export function renderOverlay(
 ): void {
   const { geometry, theme } = input
   ctx.clearRect(0, 0, geometry.width, geometry.height)
-  if (!input.crosshair && !input.measurement) return
+  if (!input.crosshair && input.syncedCrosshairX == null && !input.measurement)
+    return
   const scene = prepareScene(input)
   if (!scene) return
   if (input.measurement) drawMeasurement(ctx, scene, input.measurement)
-  if (!input.crosshair) return
   const { bars, viewport, scale, spanMs } = scene
-  const { x, y } = input.crosshair
   const end = geometry.plotX + geometry.plotWidth
+  const crosshairColor = input.crosshairColor ?? theme.crosshairColor
+  const crosshairDash =
+    input.crosshairLineStyle === 'solid'
+      ? []
+      : input.crosshairLineStyle === 'dotted'
+        ? [1, 3]
+        : [4, 4]
+  if (!input.crosshair) {
+    const x = input.syncedCrosshairX
+    if (x == null || x < geometry.plotX || x > end) return
+    const rawIndex = Math.round(
+      indexAtX(
+        x - geometry.plotX,
+        bars.length - 1,
+        viewport,
+        geometry.plotWidth,
+      ),
+    )
+    const index = clamp(rawIndex, scene.first, scene.last)
+    const centre = scene.x(index)
+    ctx.strokeStyle = crosshairColor
+    ctx.lineWidth = 1
+    ctx.setLineDash(crosshairDash)
+    ctx.beginPath()
+    ctx.moveTo(Math.round(centre) + 0.5, 0)
+    ctx.lineTo(Math.round(centre) + 0.5, geometry.plotTotalHeight)
+    ctx.stroke()
+    ctx.setLineDash([])
+    drawTimeTag(
+      ctx,
+      geometry,
+      theme,
+      centre,
+      formatTimeLabel(
+        bars[index].time,
+        input.displayTimeZone ?? 'UTC',
+        spanMs,
+        hasRepeatedLocalTime(bars, index, input.displayTimeZone ?? 'UTC'),
+      ),
+      theme.crosshairLabelBackground,
+    )
+    return
+  }
+  const { x, y } = input.crosshair
   if (x < geometry.plotX || x > end || y < 0 || y > geometry.plotTotalHeight)
     return
   const rawIndex = Math.round(
@@ -893,9 +1395,9 @@ export function renderOverlay(
   const index = clamp(rawIndex, scene.first, scene.last)
   const centre = scene.x(index)
 
-  ctx.strokeStyle = theme.crosshairColor
+  ctx.strokeStyle = crosshairColor
   ctx.lineWidth = 1
-  ctx.setLineDash([4, 4])
+  ctx.setLineDash(crosshairDash)
   ctx.beginPath()
   ctx.moveTo(Math.round(centre) + 0.5, 0)
   ctx.lineTo(Math.round(centre) + 0.5, geometry.plotTotalHeight)

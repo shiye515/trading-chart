@@ -108,6 +108,19 @@ const styleGlyphs: Record<ChartStyle, ReactElement> = {
       <path d="M4 16h4v5H4zM12 11h4v7h-4zM20 6h4v7h-4z" fill="currentColor" />
     </>
   ),
+  lineBreak: <path d="M4 21h5v-5h5V9h5v5h5" />,
+  renko: (
+    <path d="M4 19h7v5H4zM11 13h7v5h-7zM18 7h7v5h-7z" fill="currentColor" />
+  ),
+  kagi: <path d="M4 21h5V8h5v11h5V5h5" />,
+  pointAndFigure: (
+    <>
+      <path d="m5 8 6 6m0-6-6 6M17 17l6 6m0-6-6 6" />
+      <circle cx={8} cy={20} r={3} />
+      <circle cx={20} cy={8} r={3} />
+    </>
+  ),
+  range: <path d="M4 21h4V9h4v8h4V5h4" />,
 }
 
 export function ChartStyleIcon({
@@ -248,6 +261,42 @@ export function HorizontalLineIcon(): ReactElement {
   )
 }
 
+export function HorizontalRayIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M8 14h15" />
+      <circle cx={7} cy={14} r={1.5} />
+    </Svg>
+  )
+}
+
+export function VerticalLineIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M14 5v18" />
+      <path d="M9 8h10M9 20h10" strokeDasharray="2 2" />
+    </Svg>
+  )
+}
+
+export function CrossLineIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 14h18M14 5v18" />
+      <circle cx="14" cy="14" r="2" />
+    </Svg>
+  )
+}
+
+export function ExtendedLineIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M4 20 24 8" />
+      <path d="M4 20v-5m0 5h5M24 8v5m0-5h-5" />
+    </Svg>
+  )
+}
+
 export function RayIcon(): ReactElement {
   return (
     <Svg>
@@ -263,6 +312,15 @@ export function FibonacciIcon(): ReactElement {
     <Svg>
       <path d="M5 6h18M5 22h18" />
       <path d="M5 14h18" strokeDasharray="2.5 2.5" />
+    </Svg>
+  )
+}
+
+export function FibonacciExtensionIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 22 11 16 16 11 23 5" />
+      <path d="M11 21h12M16 16h7M20 12h3" />
     </Svg>
   )
 }
@@ -284,11 +342,45 @@ export function PredictionIcon(): ReactElement {
   )
 }
 
+export function LongPositionIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M14 23V6M8 12l6-6 6 6" />
+      <path d="M5 18h18" />
+    </Svg>
+  )
+}
+
+export function ShortPositionIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M14 5v17m-6-6 6 6 6-6" />
+      <path d="M5 10h18" />
+    </Svg>
+  )
+}
+
 export function ShapesIcon(): ReactElement {
   return (
     <Svg>
       <rect x={5} y={5} width={10.5} height={10.5} />
       <circle cx={18} cy={18} r={5.5} />
+    </Svg>
+  )
+}
+
+export function EllipseIcon(): ReactElement {
+  return (
+    <Svg>
+      <ellipse cx="14" cy="14" rx="9" ry="6" />
+    </Svg>
+  )
+}
+
+export function ParallelChannelIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 21 21 7M8 23 24 9M9 19l8-7" />
     </Svg>
   )
 }
@@ -349,6 +441,25 @@ export function MeasureIcon(): ReactElement {
     <Svg>
       <rect x={4} y={10} width={20} height={8} rx={1} />
       <path d="M8 10v3M12 10v4.5M16 10v3M20 10v4.5" />
+    </Svg>
+  )
+}
+
+export function DatePriceRangeIcon(): ReactElement {
+  return (
+    <Svg>
+      <rect x={5} y={6} width={18} height={16} rx={2} />
+      <path d="M9 4v4M19 4v4M5 11h18M9 15h10M9 18h6" />
+    </Svg>
+  )
+}
+
+export function AnchoredVwapIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M4.5 21.5h19M7 6v15.5" />
+      <path d="M7 18.5c3.5-.5 4.5-3.5 7-5.5s4.5-2.5 9-6" />
+      <circle cx={7} cy={18.5} r={1.5} />
     </Svg>
   )
 }

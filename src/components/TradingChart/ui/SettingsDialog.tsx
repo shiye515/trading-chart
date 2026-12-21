@@ -21,9 +21,17 @@ export interface SettingsDialogProps {
   showOHLC: boolean
   showChange: boolean
   showVolume: boolean
+  showVolumeOverlay: boolean
+  showHorizontalGrid: boolean
+  showVerticalGrid: boolean
+  showLastPriceLine: boolean
   onShowOHLCChange: (show: boolean) => void
   onShowChangeChange: (show: boolean) => void
   onShowVolumeChange: (show: boolean) => void
+  onShowVolumeOverlayChange: (show: boolean) => void
+  onShowHorizontalGridChange: (show: boolean) => void
+  onShowVerticalGridChange: (show: boolean) => void
+  onShowLastPriceLineChange: (show: boolean) => void
   priceScale: PriceScaleState
   canLog: boolean
   canRelative: boolean
@@ -155,6 +163,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
               />{' '}
               Show volume
             </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={props.showVolumeOverlay}
+                onChange={(event) =>
+                  props.onShowVolumeOverlayChange(event.currentTarget.checked)
+                }
+              />{' '}
+              Show volume bars in price plot
+            </label>
           </div>
         )}
         {tab === 'Scales' && (
@@ -174,6 +192,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 onChange={props.onInvert}
               />{' '}
               Invert scale
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={props.showLastPriceLine}
+                onChange={(event) =>
+                  props.onShowLastPriceLineChange(event.currentTarget.checked)
+                }
+              />{' '}
+              Show last price line
             </label>
             <label>
               Price scale mode
@@ -220,6 +248,26 @@ export function SettingsDialog(props: SettingsDialogProps) {
             >
               Dark
             </button>
+            <label>
+              <input
+                type="checkbox"
+                checked={props.showHorizontalGrid}
+                onChange={(event) =>
+                  props.onShowHorizontalGridChange(event.currentTarget.checked)
+                }
+              />{' '}
+              Show horizontal grid lines
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={props.showVerticalGrid}
+                onChange={(event) =>
+                  props.onShowVerticalGridChange(event.currentTarget.checked)
+                }
+              />{' '}
+              Show vertical grid lines
+            </label>
           </div>
         )}
       </section>

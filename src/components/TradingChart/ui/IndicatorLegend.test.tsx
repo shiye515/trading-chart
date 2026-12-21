@@ -3,7 +3,11 @@ import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Bar } from '../model.js'
 import { lightTheme, themeVariables } from '../theme.js'
-import { SMA, RSI } from '../indicators/builtins.js'
+import {
+  SMA,
+  RSI,
+  VOLUME_PROFILE_VISIBLE_RANGE,
+} from '../indicators/builtins.js'
 import { calculateIndicator } from '../indicators/calculate.js'
 import {
   IndicatorLegend,
@@ -28,6 +32,44 @@ const calc = (definition: typeof SMA | typeof RSI, id: string) =>
   )!
 
 describe('IndicatorLegend', () => {
+  it('keeps Volume Profile controls but hides its empty per-bar value', () => {
+    const profile = calculateIndicator(
+      VOLUME_PROFILE_VISIBLE_RANGE,
+      {
+        instanceId: 'profile',
+        definitionId: VOLUME_PROFILE_VISIBLE_RANGE.id,
+        inputs: { rows: 24, valueAreaPercent: 70 },
+      },
+      bars,
+    )!
+    render(
+      <IndicatorLegend
+        indicators={[profile]}
+        barCount={bars.length}
+        settingsTriggerRef={createRef<HTMLElement>()}
+        onOpenSettings={() => {}}
+        onRemove={() => {}}
+      />,
+    )
+    expect(
+      screen.getByRole('group', {
+        name: 'Volume Profile, Visible Range values',
+      }),
+    ).toHaveTextContent('VPVR')
+    expect(
+      screen.getByRole('button', {
+        name: 'Settings for Volume Profile, Visible Range',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Remove Volume Profile, Visible Range',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Profile')).toBeNull()
+    expect(screen.queryByText('∅')).toBeNull()
+  })
+
   it('shows the latest value, tracks the selected bar and restores the latest value', () => {
     const ref = createRef<IndicatorLegendHandle>()
     const results = [calc(SMA, 'sma')]

@@ -36,7 +36,10 @@ function timeAtIndex(bars: readonly Bar[], index: number): number | null {
   return step > 0 ? bars[i].time + (index - i) * step : null
 }
 
-function indexAtTime(bars: readonly Bar[], time: number): number | null {
+export function drawingIndexAtTime(
+  bars: readonly Bar[],
+  time: number,
+): number | null {
   if (!bars.length || time < bars[0].time) return null
   if (time === bars[0].time) return 0
   if (bars.length === 1) return null
@@ -97,7 +100,7 @@ export function drawingAnchorToPoint(
   geometry: ChartGeometry,
   scale: PriceScale,
 ): { x: number; y: number } | null {
-  const index = indexAtTime(bars, anchor.time)
+  const index = drawingIndexAtTime(bars, anchor.time)
   if (index === null || !(viewport.barSpacing > 0)) return null
   const x =
     geometry.plotX +

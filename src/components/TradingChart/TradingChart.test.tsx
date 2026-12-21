@@ -8,7 +8,7 @@ import {
   within,
   type RenderResult,
 } from '@testing-library/react'
-import { StrictMode, type ReactElement } from 'react'
+import { StrictMode, useState, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -20,9 +20,10 @@ import { intervalLabel, type Interval } from './intervals.js'
 import type { Bar } from './model.js'
 import { STYLE_ELEMENT_ID } from './styles.js'
 import { LONG_PRESS_DELAY_MS } from './touchGestures.js'
-import { TradingChart } from './TradingChart.js'
+import { TradingChart, type BarClickEvent } from './TradingChart.js'
+import { TradingChartGrid } from './TradingChartGrid.js'
 import { layoutTextAnnotation } from './drawings/textAnnotation.js'
-import { darkTheme } from './theme.js'
+import { darkTheme, lightTheme } from './theme.js'
 import { createSyntheticDatafeed } from './syntheticDatafeed.js'
 import {
   parseLayoutState,
@@ -37,6 +38,7 @@ import type {
 import type {
   ChartMark,
   Datafeed,
+  DatafeedStreamStatus,
   MarkRequest,
   SymbolSearchResult,
   SymbolInfo,
@@ -100,6 +102,10 @@ const savedLayout = (
     showOHLC: false,
     showChange: true,
     showVolume: true,
+    showVolumeOverlay: true,
+    showHorizontalGrid: true,
+    showVerticalGrid: true,
+    showLastPriceLine: true,
     indicators: [],
     drawings: [],
     ...overrides,
@@ -317,6 +323,52 @@ function mockSnapshotBrowser(clipboardWrite: Clipboard['write']) {
   }
 }
 
+function mockCsvBrowser(fail = false) {
+  const blobs: Blob[] = []
+  const filenames: string[] = []
+  const originalCreateObjectURL = Object.getOwnPropertyDescriptor(
+    URL,
+    'createObjectURL',
+  )
+  const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(
+    URL,
+    'revokeObjectURL',
+  )
+  const createObjectURL = vi.fn((blob: Blob) => {
+    if (fail) throw new Error('blocked')
+    blobs.push(blob)
+    return 'blob:chart-data'
+  })
+  const revokeObjectURL = vi.fn()
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: createObjectURL,
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    value: revokeObjectURL,
+  })
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      filenames.push(this.download)
+    })
+  return {
+    blobs,
+    filenames,
+    revokeObjectURL,
+    restore() {
+      click.mockRestore()
+      if (originalCreateObjectURL)
+        Object.defineProperty(URL, 'createObjectURL', originalCreateObjectURL)
+      else Reflect.deleteProperty(URL, 'createObjectURL')
+      if (originalRevokeObjectURL)
+        Object.defineProperty(URL, 'revokeObjectURL', originalRevokeObjectURL)
+      else Reflect.deleteProperty(URL, 'revokeObjectURL')
+    },
+  }
+}
+
 const data: Bar[] = [
   {
     time: Date.UTC(2026, 0, 2, 10),
@@ -344,6 +396,23 @@ const data: Bar[] = [
   },
 ]
 
+const intervalSyncFeed = createSyntheticDatafeed()
+
+function IntervalStatefulChart({ symbol }: { symbol: string }) {
+  const [interval, setInterval] = useState<Interval>('5m')
+  return (
+    <div>
+      <TradingChart
+        datafeed={intervalSyncFeed}
+        symbol={symbol}
+        interval={interval}
+        onIntervalChange={setInterval}
+      />
+      <output data-testid={`interval-${symbol}`}>{interval}</output>
+    </div>
+  )
+}
+
 let contexts: Map<HTMLCanvasElement, Fake2DContext>
 beforeAll(() => {
   contexts = stubCanvasContexts()
@@ -351,6 +420,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup()
   removeFullscreen()
+  vi.useRealTimers()
 })
 
 type ChartView = RenderResult & {
@@ -386,6 +456,105 @@ async function mountChart(element: ReactElement): Promise<ChartView> {
     expect(main.width).toBe(Math.round(PLOT_WIDTH * window.devicePixelRatio)),
   )
   return { ...view, main, overlay }
+}
+
+type GridChartView = RenderResult & {
+  mains: HTMLCanvasElement[]
+  overlays: HTMLCanvasElement[]
+}
+
+async function mountGridPair(
+  syncTimeScale: boolean,
+  sourceBars: readonly Bar[] = series(100),
+  receiverBars: readonly Bar[] = sourceBars,
+  syncPriceScale = false,
+  sourceSymbol = 'DEMO',
+  receiverSymbol = 'ACME',
+): Promise<GridChartView> {
+  const view = render(
+    <TradingChartGrid
+      defaultLayout="twoColumns"
+      syncTimeScale={syncTimeScale}
+      syncPriceScale={syncPriceScale}
+    >
+      <TradingChart data={sourceBars} symbol={sourceSymbol} />
+      <TradingChart data={receiverBars} symbol={receiverSymbol} />
+    </TradingChartGrid>,
+  )
+  const plots = [
+    ...view.container.querySelectorAll<HTMLElement>('.tc-chart__plot'),
+  ]
+  const mains = [
+    ...view.container.querySelectorAll<HTMLCanvasElement>(
+      'canvas.tc-chart__canvas',
+    ),
+  ]
+  const overlays = [
+    ...view.container.querySelectorAll<HTMLCanvasElement>(
+      'canvas.tc-chart__overlay',
+    ),
+  ]
+  if (plots.length !== 2 || mains.length !== 2 || overlays.length !== 2)
+    throw new Error('the two-chart grid is incomplete')
+  for (const plot of plots) {
+    Object.defineProperty(plot, 'clientWidth', {
+      value: PLOT_WIDTH,
+      configurable: true,
+    })
+    Object.defineProperty(plot, 'clientHeight', {
+      value: PLOT_HEIGHT,
+      configurable: true,
+    })
+  }
+  window.dispatchEvent(new Event('resize'))
+  await waitFor(() =>
+    expect(mains.every((canvas) => canvas.width === PLOT_WIDTH)).toBe(true),
+  )
+  return { ...view, mains, overlays }
+}
+
+async function mountPriceScaleGrid(
+  syncPriceScale: boolean,
+): Promise<GridChartView> {
+  const bars = series(100)
+  const view = render(
+    <TradingChartGrid defaultLayout="four" syncPriceScale={syncPriceScale}>
+      <TradingChart data={bars} symbol="DEMO" />
+      <TradingChart data={bars} symbol="DEMO" />
+      <TradingChart data={bars} symbol="ACME" />
+      <TradingChart data={bars} symbol="ALT" />
+    </TradingChartGrid>,
+  )
+  const plots = [
+    ...view.container.querySelectorAll<HTMLElement>('.tc-chart__plot'),
+  ]
+  const mains = [
+    ...view.container.querySelectorAll<HTMLCanvasElement>(
+      'canvas.tc-chart__canvas',
+    ),
+  ]
+  const overlays = [
+    ...view.container.querySelectorAll<HTMLCanvasElement>(
+      'canvas.tc-chart__overlay',
+    ),
+  ]
+  if (plots.length !== 4 || mains.length !== 4 || overlays.length !== 4)
+    throw new Error('the four-chart price-scale grid is incomplete')
+  for (const plot of plots) {
+    Object.defineProperty(plot, 'clientWidth', {
+      value: PLOT_WIDTH,
+      configurable: true,
+    })
+    Object.defineProperty(plot, 'clientHeight', {
+      value: PLOT_HEIGHT,
+      configurable: true,
+    })
+  }
+  window.dispatchEvent(new Event('resize'))
+  await waitFor(() =>
+    expect(mains.every((canvas) => canvas.width === PLOT_WIDTH)).toBe(true),
+  )
+  return { ...view, mains, overlays }
 }
 
 async function placeTextAnnotation(
@@ -451,6 +620,124 @@ async function placeIconMarker(
   clickPlotPoint(overlay, point)
 }
 
+async function choosePriceRange(): Promise<void> {
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+  )
+  const menu = await screen.findByRole('menu', {
+    name: 'Prediction and measurement tools',
+  })
+  fireEvent.click(
+    within(menu).getByRole('menuitemradio', { name: 'Price range' }),
+  )
+}
+
+async function choosePositionTool(label: 'Long position' | 'Short position') {
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+  )
+  const menu = await screen.findByRole('menu', {
+    name: 'Prediction and measurement tools',
+  })
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: label }))
+}
+
+async function chooseLineTool(
+  label:
+    | 'Trend line'
+    | 'Horizontal line'
+    | 'Horizontal Ray'
+    | 'Vertical line'
+    | 'Cross line'
+    | 'Extended line'
+    | 'Ray',
+) {
+  fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+  const menu = await screen.findByRole('menu', { name: 'Line drawing tools' })
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: label }))
+}
+
+async function chooseEllipseTool() {
+  fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+  const menu = await screen.findByRole('menu', { name: 'Shape drawing tools' })
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Ellipse' }))
+}
+
+async function chooseParallelChannelTool() {
+  fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+  const menu = await screen.findByRole('menu', { name: 'Shape drawing tools' })
+  fireEvent.click(
+    within(menu).getByRole('menuitemradio', { name: 'Parallel Channel' }),
+  )
+}
+
+async function chooseDatePriceRangeTool() {
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+  )
+  const menu = await screen.findByRole('menu', {
+    name: 'Prediction and measurement tools',
+  })
+  fireEvent.click(
+    within(menu).getByRole('menuitemradio', { name: 'Date and Price Range' }),
+  )
+}
+
+async function chooseAnchoredVwapTool() {
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+  )
+  const menu = await screen.findByRole('menu', {
+    name: 'Prediction and measurement tools',
+  })
+  fireEvent.click(
+    within(menu).getByRole('menuitemradio', { name: 'Anchored VWAP' }),
+  )
+}
+
+async function chooseFibonacciExtensionTool() {
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Trend-Based Fib Extension' }),
+  )
+}
+
+function dragPlot(
+  overlay: HTMLCanvasElement,
+  start: readonly [number, number],
+  end: readonly [number, number],
+): void {
+  fireEvent.pointerDown(overlay, {
+    button: 0,
+    clientX: start[0],
+    clientY: start[1],
+  })
+  fireEvent.pointerMove(overlay, { clientX: end[0], clientY: end[1] })
+  fireEvent.pointerUp(overlay, {
+    button: 0,
+    clientX: end[0],
+    clientY: end[1],
+  })
+}
+
+function clickPlot(overlay: HTMLCanvasElement, x: number, y: number): void {
+  const pointerId = 1
+  fireEvent.pointerDown(overlay, {
+    button: 0,
+    pointerId,
+    pointerType: 'mouse',
+    clientX: x,
+    clientY: y,
+  })
+  fireEvent.pointerUp(overlay, {
+    button: 0,
+    pointerId,
+    pointerType: 'mouse',
+    clientX: x,
+    clientY: y,
+  })
+  fireEvent.click(overlay, { button: 0, clientX: x, clientY: y })
+}
+
 /**
  * Draw calls of the newest frame painted on a canvas of the given width.
  */
@@ -485,6 +772,14 @@ function lastOverlayTexts(ctx: Fake2DContext | undefined): string[] {
     .map((call) => String(call.args[0]))
 }
 
+function lastTimeAxisLabels(ctx: Fake2DContext | undefined): string[] {
+  return lastFrame(ctx)
+    .filter(
+      (call) => call.op === 'fillText' && call.args[2] === PLOT_HEIGHT - 21,
+    )
+    .map((call) => String(call.args[0]))
+}
+
 /**
  * X positions of the candles in the newest frame of the main canvas. Every
  * candle is painted as a wick and then a body, both in its own colour, so
@@ -505,6 +800,21 @@ function candleWicks(
   return candles
     .filter((_, index) => index % 2 === 0)
     .map((call) => call.args[0] as number)
+}
+
+function candleRects(
+  ctx: Fake2DContext | undefined,
+  width = PLOT_WIDTH,
+): number[][] {
+  return lastFrame(ctx, width)
+    .filter(
+      (call) =>
+        call.op === 'fillRect' &&
+        (call.style.fillStyle === '#089981' ||
+          call.style.fillStyle === '#f23645') &&
+        (call.args[0] as number) < width - AXIS_WIDTH,
+    )
+    .map((call) => call.args.slice(0, 4) as number[])
 }
 
 const candleCount = (ctx: Fake2DContext | undefined, width?: number): number =>
@@ -739,6 +1049,513 @@ describe('TradingChart theme', () => {
 })
 
 describe('TradingChart data', () => {
+  it('shows a retryable history error and recovers without synthetic fallback', async () => {
+    const minute = 60_000
+    const base = Math.floor(Date.now() / minute) * minute - 2 * minute
+    const bars: Bar[] = Array.from({ length: 3 }, (_, index) => ({
+      time: base + index * minute,
+      open: 10,
+      high: 12,
+      low: 9,
+      close: 11,
+      volume: 20,
+    }))
+    const { feed, getBars } = createLayoutDatafeed(async (symbol) =>
+      layoutSymbolInfo(symbol),
+    )
+    getBars
+      .mockRejectedValueOnce(new Error('secret provider URL'))
+      .mockResolvedValueOnce({ bars, noData: true })
+    const { main } = await mountChart(
+      <TradingChart datafeed={feed} defaultInterval="1m" />,
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load chart history.',
+    )
+    expect(screen.getByRole('img', { name: /with 0 bars/ })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).not.toHaveTextContent(
+      'secret provider URL',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Retry history load' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.getByRole('img', { name: /with 3 bars/ })).toBeInTheDocument()
+    await waitFor(() => expect(candleCount(contexts.get(main))).toBe(3))
+    expect(getBars).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports symbol resolution failure and retries before loading history', async () => {
+    const minute = 60_000
+    const base = Math.floor(Date.now() / minute) * minute - minute
+    const bars: Bar[] = [0, 1].map((index) => ({
+      time: base + index * minute,
+      open: 10,
+      high: 12,
+      low: 9,
+      close: 11,
+      volume: 20,
+    }))
+    let resolveCalls = 0
+    let historyCalls = 0
+    let subscriptionCalls = 0
+    const feed: Datafeed = {
+      onReady: async () => ({ baseInterval: '1m' }),
+      searchSymbols: async () => [],
+      resolveSymbol: async (symbol) => {
+        resolveCalls += 1
+        if (resolveCalls === 1) throw new Error('secret provider response')
+        return layoutSymbolInfo(symbol)
+      },
+      getBars: async () => {
+        historyCalls += 1
+        return { bars, noData: true }
+      },
+      subscribeBars: () => {
+        subscriptionCalls += 1
+      },
+      unsubscribeBars: () => {},
+    }
+    const { main } = await mountChart(
+      <TradingChart datafeed={feed} defaultInterval="1m" />,
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not connect to chart data.',
+    )
+    expect(screen.getByRole('img', { name: /with 0 bars/ })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).not.toHaveTextContent(
+      'secret provider response',
+    )
+    expect(historyCalls).toBe(0)
+    expect(subscriptionCalls).toBe(0)
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Retry datafeed connection' }),
+    )
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.getByRole('img', { name: /with 2 bars/ })).toBeInTheDocument()
+    await waitFor(() => expect(candleCount(contexts.get(main))).toBe(2))
+    expect(resolveCalls).toBe(2)
+    expect(historyCalls).toBe(1)
+    expect(subscriptionCalls).toBe(1)
+  })
+
+  it('shows a non-retryable empty-history status that clears on a live bar', async () => {
+    const minute = 60_000
+    let publishBar: ((bar: Bar) => void) | null = null
+    const feed: Datafeed = {
+      onReady: async () => ({ baseInterval: '1m' }),
+      searchSymbols: async () => [],
+      resolveSymbol: async (symbol) => layoutSymbolInfo(symbol),
+      getBars: async () => ({ bars: [], noData: true }),
+      subscribeBars: (_info, onBar) => {
+        publishBar = onBar
+      },
+      unsubscribeBars: () => {},
+    }
+    const { main } = await mountChart(
+      <TradingChart datafeed={feed} defaultInterval="1m" />,
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'No chart history is available.',
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Retry history load' }),
+    ).toBeNull()
+    expect(screen.getByRole('img', { name: /with 0 bars/ })).toBeInTheDocument()
+
+    const bar: Bar = {
+      time: Math.floor(Date.now() / minute) * minute,
+      open: 10,
+      high: 12,
+      low: 9,
+      close: 11,
+      volume: 20,
+    }
+    await act(async () => publishBar?.(bar))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(screen.getByRole('img', { name: /with 1 bars/ })).toBeInTheDocument()
+    await waitFor(() => expect(candleCount(contexts.get(main))).toBe(1))
+  })
+
+  it('warns on live stream disconnect and retries without reloading history', async () => {
+    const minute = 60_000
+    const base = Math.floor(Date.now() / minute) * minute - minute
+    const bars: Bar[] = [0, 1].map((index) => ({
+      time: base + index * minute,
+      open: 10,
+      high: 12,
+      low: 9,
+      close: 11,
+      volume: 20,
+    }))
+    const statusCallbacks: Array<
+      NonNullable<Parameters<Datafeed['subscribeBars']>[3]>
+    > = []
+    const barCallbacks: Array<(bar: Bar) => void> = []
+    const subscriberIds: string[] = []
+    const unsubscribed: string[] = []
+    let historyCalls = 0
+    const feed: Datafeed = {
+      onReady: async () => ({ baseInterval: '1m' }),
+      searchSymbols: async () => [],
+      resolveSymbol: async (symbol) => layoutSymbolInfo(symbol),
+      getBars: async () => {
+        historyCalls += 1
+        return { bars, noData: true }
+      },
+      subscribeBars: (_info, onBar, subscriberId, onStatus) => {
+        subscriberIds.push(subscriberId)
+        barCallbacks.push(onBar)
+        if (onStatus) statusCallbacks.push(onStatus)
+        onStatus?.('connected')
+      },
+      unsubscribeBars: (subscriberId) => {
+        unsubscribed.push(subscriberId)
+      },
+    }
+    const { main } = await mountChart(
+      <TradingChart datafeed={feed} defaultInterval="1m" />,
+    )
+    await waitFor(() => expect(candleCount(contexts.get(main))).toBe(2))
+    expect(historyCalls).toBe(1)
+
+    act(() => statusCallbacks[0]!('disconnected'))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Live updates disconnected.',
+    )
+    expect(candleCount(contexts.get(main))).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry live updates' }))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(subscriberIds).toHaveLength(2)
+    expect(subscriberIds[1]).not.toBe(subscriberIds[0])
+    expect(unsubscribed).toEqual([subscriberIds[0]])
+    expect(historyCalls).toBe(1)
+
+    act(() => {
+      statusCallbacks[0]!('disconnected')
+      barCallbacks[0]({
+        ...bars[1]!,
+        time: base + 2 * minute,
+        close: 12,
+        open: 11,
+      })
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(candleCount(contexts.get(main))).toBe(2)
+    act(() =>
+      barCallbacks[1]({
+        ...bars[1]!,
+        time: base + 2 * minute,
+        close: 12,
+        open: 11,
+      }),
+    )
+    await waitFor(() => expect(candleCount(contexts.get(main))).toBe(3))
+    expect(historyCalls).toBe(1)
+  })
+
+  it('uses resolved SymbolInfo tick precision for automatic raw-price readouts', async () => {
+    const minute = 60_000
+    const base = Math.floor(Date.now() / minute) * minute - minute
+    const tickBars: Bar[] = [0, 1].map((index) => ({
+      time: base + index * minute,
+      open: 1.2345,
+      high: 2,
+      low: 1,
+      close: 1.2345,
+      volume: 10,
+    }))
+    const { feed, getBars } = createLayoutDatafeed(async (symbol) => ({
+      ...layoutSymbolInfo(symbol),
+      priceScale: 10_000,
+      minMove: 1,
+    }))
+    getBars.mockResolvedValue({ bars: tickBars, noData: true })
+    const onCrosshairMove = vi.fn()
+    const { overlay, rerender } = await mountChart(
+      <TradingChart
+        datafeed={feed}
+        defaultInterval="1m"
+        onCrosshairMove={onCrosshairMove}
+      />,
+    )
+    const legendClose = () =>
+      document.querySelector('.tc-legend__field--close .tc-legend__value')
+        ?.textContent
+    await waitFor(() => expect(legendClose()).toBe('1.2345'))
+    fireEvent.pointerMove(overlay, {
+      clientX: 300,
+      clientY: 220,
+    })
+    await waitFor(() =>
+      expect(onCrosshairMove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bar: expect.objectContaining({ close: 1.2345 }),
+        }),
+      ),
+    )
+    rerender(
+      <TradingChart
+        datafeed={feed}
+        defaultInterval="1m"
+        onCrosshairMove={onCrosshairMove}
+        pricePrecision={2}
+      />,
+    )
+    await waitFor(() => expect(legendClose()).toBe('1.23'))
+
+    rerender(
+      <TradingChart
+        datafeed={feed}
+        defaultInterval="1m"
+        onCrosshairMove={onCrosshairMove}
+      />,
+    )
+    await waitFor(() => expect(legendClose()).toBe('1.2345'))
+  })
+
+  it('creates, triggers and clears a local price alert', async () => {
+    const minute = 60_000
+    const base = Math.floor(Date.now() / minute) * minute - 2 * minute
+    const alertBars: Bar[] = Array.from({ length: 3 }, (_, index) => ({
+      time: base + index * minute,
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100,
+      volume: 10,
+    }))
+    let publishBar: ((bar: Bar) => void) | null = null
+    const feed: Datafeed = {
+      onReady: async () => ({ baseInterval: '1m' }),
+      searchSymbols: async () => [],
+      resolveSymbol: async (symbol) => ({
+        ...layoutSymbolInfo(symbol),
+        priceScale: 10_000,
+        minMove: 1,
+      }),
+      getBars: async () => ({ bars: alertBars, noData: true }),
+      subscribeBars: (_info, onBar) => {
+        publishBar = onBar
+      },
+      unsubscribeBars: () => {},
+    }
+    const onPriceAlert = vi.fn()
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart
+        datafeed={feed}
+        defaultInterval="1m"
+        onPriceAlert={onPriceAlert}
+      />,
+    )
+    await waitFor(() => expect(publishBar).not.toBeNull())
+    await waitFor(() =>
+      expect(candleCount(contexts.get(main))).toBeGreaterThan(0),
+    )
+    const x = candleWicks(contexts.get(main))[1]! + 0.5
+    fireEvent.contextMenu(overlay, {
+      button: 2,
+      clientX: x,
+      clientY: 120,
+    })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add price alert' }))
+    const priceInput = (await screen.findByRole('spinbutton', {
+      name: 'Alert price',
+    })) as HTMLInputElement
+    expect(Number(priceInput.value)).toBeGreaterThan(0)
+    fireEvent.change(priceInput, { target: { value: '101' } })
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Crossing direction' }),
+      {
+        target: { value: 'up' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Create price alert' }))
+    expect(
+      screen.getByRole('list', { name: 'Price alerts' }),
+    ).toHaveTextContent('101.0000 · Crosses up · Active')
+    const secondPriceInput = (await screen.findByRole('spinbutton', {
+      name: 'Alert price',
+    })) as HTMLInputElement
+    fireEvent.change(secondPriceInput, { target: { value: '101' } })
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Crossing direction' }),
+      { target: { value: 'either' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Create price alert' }))
+    await waitFor(() =>
+      expect(
+        lastFrame(contexts.get(main)).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === lightTheme.upColor &&
+            String(call.style.lineDash) === '6,4',
+        ),
+      ).toBe(true),
+    )
+
+    await act(async () => {
+      publishBar?.({ ...alertBars[2]!, high: 102, close: 101 })
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'DEMO price alert 101.0000 crossed up',
+      ),
+    )
+    expect(onPriceAlert).toHaveBeenCalledTimes(2)
+    expect(onPriceAlert.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        alertId: 'price-alert-1',
+        symbol: 'DEMO',
+        price: 101,
+        direction: 'up',
+        time: alertBars[2]!.time,
+        bar: expect.objectContaining({ close: 101 }),
+      }),
+    )
+    expect(onPriceAlert.mock.calls[1]?.[0]).toEqual(
+      expect.objectContaining({
+        alertId: 'price-alert-2',
+        symbol: 'DEMO',
+        price: 101,
+        direction: 'either',
+        time: alertBars[2]!.time,
+        bar: expect.objectContaining({ close: 101 }),
+      }),
+    )
+    expect(
+      screen.getByRole('list', { name: 'Price alerts' }),
+    ).toHaveTextContent('101.0000 · Crosses up · Triggered')
+    await waitFor(() =>
+      expect(
+        lastFrame(contexts.get(main)).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === lightTheme.upColor &&
+            String(call.style.lineDash) === '6,4',
+        ),
+      ).toBe(false),
+    )
+    await act(async () => {
+      publishBar?.({
+        ...alertBars[2]!,
+        time: alertBars[2]!.time + 1,
+        close: 99,
+      })
+      publishBar?.({
+        ...alertBars[2]!,
+        time: alertBars[2]!.time + 2,
+        close: 102,
+      })
+    })
+    expect(onPriceAlert).toHaveBeenCalledTimes(2)
+
+    rerender(<TradingChart datafeed={feed} defaultInterval="1m" symbol="ALT" />)
+    await screen.findByText('No price alerts yet.')
+  })
+
+  it('disables adding price alerts while Bar Replay is active', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    const startX = candleWicks(contexts.get(main))[1]! + 0.5
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: startX,
+      clientY: 120,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: startX,
+      clientY: 120,
+    })
+    await screen.findByLabelText('Replay position')
+    fireEvent.contextMenu(overlay, {
+      button: 2,
+      clientX: startX,
+      clientY: 120,
+    })
+    expect(
+      screen.getByRole('menuitem', { name: 'Add price alert' }),
+    ).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('does not emit price-alert callbacks for replayed historical closes', async () => {
+    const onPriceAlert = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart data={data} onPriceAlert={onPriceAlert} />,
+    )
+    const candleXs = candleWicks(contexts.get(main))
+    fireEvent.contextMenu(overlay, {
+      button: 2,
+      clientX: candleXs[1]! + 0.5,
+      clientY: 100,
+    })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add price alert' }))
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Alert price' }), {
+      target: { value: '109' },
+    })
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Crossing direction' }),
+      {
+        target: { value: 'up' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Create price alert' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: candleXs[0]! + 0.5,
+      clientY: 100,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: candleXs[0]! + 0.5,
+      clientY: 100,
+    })
+    await screen.findByLabelText('Replay position')
+    expect(onPriceAlert).not.toHaveBeenCalled()
+  })
+
+  it('renders and updates an optional watermark without changing the viewport', async () => {
+    const { main, rerender } = await mountChart(<TradingChart data={data} />)
+    expect(
+      lastFrame(contexts.get(main)).some(
+        (call) => call.args[0] === 'Sample chart',
+      ),
+    ).toBe(false)
+    const initialCandles = candleWicks(contexts.get(main))
+
+    rerender(<TradingChart data={data} watermark="Sample chart" />)
+    await waitFor(() =>
+      expect(
+        lastFrame(contexts.get(main)).some(
+          (call) => call.op === 'fillText' && call.args[0] === 'Sample chart',
+        ),
+      ).toBe(true),
+    )
+    expect(candleWicks(contexts.get(main))).toEqual(initialCandles)
+    rerender(<TradingChart data={data} watermark="Another chart" />)
+    await waitFor(() =>
+      expect(
+        lastFrame(contexts.get(main)).some(
+          (call) => call.op === 'fillText' && call.args[0] === 'Another chart',
+        ),
+      ).toBe(true),
+    )
+    expect(
+      lastFrame(contexts.get(main)).some(
+        (call) => call.op === 'fillText' && call.args[0] === 'Sample chart',
+      ),
+    ).toBe(false)
+    expect(candleWicks(contexts.get(main))).toEqual(initialCandles)
+  })
+
   it('draws the built-in series without touching the network', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     const xhr = vi.spyOn(XMLHttpRequest.prototype, 'open')
@@ -768,16 +1585,134 @@ describe('TradingChart data', () => {
     warn.mockRestore()
   })
 
-  it('shows the last 650 bars of a long series', async () => {
-    const { main } = await mountChart(<TradingChart data={series(1000)} />)
-    const visible = candleCount(contexts.get(main))
-    expect(visible).toBe(650)
+  it.each([
+    { label: 'default', value: undefined, expected: 650 },
+    { label: 'configured', value: 900, expected: 900 },
+    { label: 'zero', value: 0, expected: 650 },
+    { label: 'fractional', value: 650.5, expected: 650 },
+    { label: 'too large', value: 6001, expected: 650 },
+  ])(
+    'shows the latest $expected bars for $label defaultVisibleBars',
+    async ({ value, expected }) => {
+      const { main } = await mountChart(
+        <TradingChart data={series(1000)} defaultVisibleBars={value} />,
+      )
+      expect(candleCount(contexts.get(main))).toBe(expected)
+    },
+  )
+
+  it('returns to the latest bar without resetting bar spacing or price scale', async () => {
+    const onCrosshairMove = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(1000)} onCrosshairMove={onCrosshairMove} />,
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Go to latest bar' }),
+    ).not.toBeInTheDocument()
+    const percentScale = screen.getByRole('button', { name: 'Percent scale' })
+    fireEvent.click(percentScale)
+    await waitFor(() =>
+      expect(percentScale).toHaveAttribute('aria-pressed', 'true'),
+    )
+
+    dragPlot(overlay, [200, 120], [600, 120])
+    const goToLatest = await screen.findByRole('button', {
+      name: 'Go to latest bar',
+    })
+    const historyWicks = candleWicks(contexts.get(main))
+    const historicalSpacing = historyWicks[1]! - historyWicks[0]!
+    fireEvent.pointerMove(overlay, {
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH / 2,
+      clientY: 120,
+    })
+    await waitFor(() => expect(onCrosshairMove).toHaveBeenCalled())
+
+    fireEvent.click(goToLatest)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Go to latest bar' }),
+      ).not.toBeInTheDocument(),
+    )
+    const latestWicks = candleWicks(contexts.get(main))
+    const latestSpacing = latestWicks[1]! - latestWicks[0]!
+    expect(latestWicks).toHaveLength(historyWicks.length)
+    expect(latestSpacing).toBeCloseTo(historicalSpacing, 3)
+    expect(PLOT_WIDTH - AXIS_WIDTH - latestWicks.at(-1)!).toBeLessThan(
+      latestSpacing * 2,
+    )
+    expect(percentScale).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(onCrosshairMove).toHaveBeenLastCalledWith(null))
+  })
+
+  it('reports a latest-range request and leaves a controlled view unchanged', async () => {
+    const bars = series(1000)
+    const range = { from: bars[100]!.time, to: bars[400]!.time }
+    const onVisibleTimeRangeChange = vi.fn()
+    const { main } = await mountChart(
+      <TradingChart
+        data={bars}
+        visibleTimeRange={range}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    const visibleBefore = candleWicks(contexts.get(main))
+    const goToLatest = await screen.findByRole('button', {
+      name: 'Go to latest bar',
+    })
+    fireEvent.click(goToLatest)
+    await waitFor(() => expect(onVisibleTimeRangeChange).toHaveBeenCalledOnce())
+    expect(onVisibleTimeRangeChange.mock.lastCall?.[0].to).toBeGreaterThan(
+      range.to,
+    )
+    expect(candleWicks(contexts.get(main))).toEqual(visibleBefore)
+    expect(
+      screen.getByRole('button', { name: 'Go to latest bar' }),
+    ).toBeInTheDocument()
+  })
+
+  it('synchronizes go-to-latest navigation across visible grid panels', async () => {
+    const { overlays } = await mountGridPair(true, series(1000))
+    dragPlot(overlays[0]!, [200, 120], [600, 120])
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'Go to latest bar' }),
+      ).toHaveLength(2),
+    )
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Go to latest bar' })[0]!,
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryAllByRole('button', { name: 'Go to latest bar' }),
+      ).toHaveLength(0),
+    )
+  })
+
+  it('hides Go to latest without bars and while selecting Bar Replay', async () => {
+    const emptyView = await mountChart(<TradingChart data={[]} />)
+    expect(
+      screen.queryByRole('button', { name: 'Go to latest bar' }),
+    ).not.toBeInTheDocument()
+    emptyView.unmount()
+
+    const { overlay } = await mountChart(<TradingChart data={series(1000)} />)
+    dragPlot(overlay, [200, 120], [600, 120])
+    await screen.findByRole('button', { name: 'Go to latest bar' })
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Go to latest bar' }),
+      ).not.toBeInTheDocument(),
+    )
   })
 
   it('returns to the default view when the data changes', async () => {
+    const bars = series(1000)
     const { main, overlay, rerender } = await mountChart(
-      <TradingChart data={data} />,
+      <TradingChart data={bars} defaultVisibleBars={900} />,
     )
+    expect(candleCount(contexts.get(main))).toBe(900)
     const start = candleWicks(contexts.get(main))
     overlay.dispatchEvent(
       // Zooming out: three bars already sit at the widest spacing.
@@ -790,8 +1725,13 @@ describe('TradingChart data', () => {
     await nextFrame(main)
     expect(candleWicks(contexts.get(main))).not.toEqual(start)
 
-    rerender(<TradingChart data={[...data]} />)
-    await waitFor(() => expect(candleWicks(contexts.get(main))).toEqual(start))
+    rerender(
+      <TradingChart
+        data={[...bars, { ...bars.at(-1)!, time: bars.at(-1)!.time + HOUR }]}
+        defaultVisibleBars={900}
+      />,
+    )
+    await waitFor(() => expect(candleCount(contexts.get(main))).toBe(900))
   })
 
   it('keeps the visible time range when the interval changes', async () => {
@@ -808,8 +1748,11 @@ describe('TradingChart data', () => {
   })
 
   it('returns to the default view on a double-click', async () => {
-    const { main, overlay } = await mountChart(<TradingChart data={data} />)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(1000)} defaultVisibleBars={900} />,
+    )
     const start = candleWicks(contexts.get(main))
+    expect(candleCount(contexts.get(main))).toBe(900)
     overlay.dispatchEvent(
       new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 }),
     )
@@ -818,6 +1761,7 @@ describe('TradingChart data', () => {
 
     fireEvent.doubleClick(overlay)
     await waitFor(() => expect(candleWicks(contexts.get(main))).toEqual(start))
+    expect(candleCount(contexts.get(main))).toBe(900)
   })
 
   it('falls back to the default view when the new series is too short', async () => {
@@ -834,6 +1778,189 @@ describe('TradingChart data', () => {
 })
 
 describe('TradingChart ranges', () => {
+  it('applies external visibleTimeRange changes without reporting prop updates', async () => {
+    const source = series(100)
+    const firstRange = { from: source[20]!.time, to: source[40]!.time }
+    const secondRange = { from: source[60]!.time, to: source[80]!.time }
+    const onVisibleTimeRangeChange = vi.fn()
+    const view = await mountChart(
+      <TradingChart
+        data={source}
+        defaultVisibleBars={900}
+        visibleTimeRange={firstRange}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    const before = lastTimeAxisLabels(contexts.get(view.main))
+    expect(before.length).toBeGreaterThan(0)
+    expect(onVisibleTimeRangeChange).not.toHaveBeenCalled()
+
+    view.rerender(
+      <TradingChart
+        data={source}
+        defaultVisibleBars={900}
+        visibleTimeRange={secondRange}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    await waitFor(() =>
+      expect(lastTimeAxisLabels(contexts.get(view.main))).not.toEqual(before),
+    )
+    expect(onVisibleTimeRangeChange).not.toHaveBeenCalled()
+    const visibleBars = candleWicks(contexts.get(view.main)).length
+    const wider = PLOT_WIDTH * 2
+    Object.defineProperty(
+      view.container.querySelector('.tc-chart__plot'),
+      'clientWidth',
+      { value: wider, configurable: true },
+    )
+    window.dispatchEvent(new Event('resize'))
+    await waitFor(() => expect(view.main.width).toBe(wider))
+    expect(candleWicks(contexts.get(view.main), wider)).toHaveLength(
+      visibleBars,
+    )
+  })
+
+  it('keeps a controlled visible range until the parent updates it', async () => {
+    const source = series(100)
+    const initialRange = { from: source[20]!.time, to: source[40]!.time }
+    const onVisibleTimeRangeChange = vi.fn()
+    const view = await mountChart(
+      <TradingChart
+        data={source}
+        visibleTimeRange={initialRange}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    const before = lastTimeAxisLabels(contexts.get(view.main))
+    onVisibleTimeRangeChange.mockClear()
+    fireEvent.wheel(view.overlay, {
+      clientX: 300,
+      clientY: 200,
+      deltaY: -120,
+    })
+    await waitFor(() => expect(onVisibleTimeRangeChange).toHaveBeenCalled())
+    const requestedRange = onVisibleTimeRangeChange.mock.lastCall![0] as {
+      from: number
+      to: number
+    }
+    expect(requestedRange.to).toBeGreaterThan(requestedRange.from)
+    await waitFor(() =>
+      expect(lastTimeAxisLabels(contexts.get(view.main))).toEqual(before),
+    )
+
+    view.rerender(
+      <TradingChart
+        data={source}
+        visibleTimeRange={requestedRange}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    await waitFor(() =>
+      expect(lastTimeAxisLabels(contexts.get(view.main))).not.toEqual(before),
+    )
+    expect(onVisibleTimeRangeChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports local visible range changes when no range prop is supplied', async () => {
+    const source = series(100)
+    const onVisibleTimeRangeChange = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart
+        data={source}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    onVisibleTimeRangeChange.mockClear()
+    const before = candleWicks(contexts.get(main))
+    fireEvent.wheel(overlay, { clientX: 300, clientY: 200, deltaY: -120 })
+    await waitFor(() => expect(onVisibleTimeRangeChange).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(candleWicks(contexts.get(main))).not.toEqual(before),
+    )
+    const range = onVisibleTimeRangeChange.mock.lastCall![0] as {
+      from: number
+      to: number
+    }
+    expect(range.to).toBeGreaterThan(range.from)
+  })
+
+  it('keeps the current view when an external range falls outside loaded data', async () => {
+    const source = series(40)
+    const onVisibleTimeRangeChange = vi.fn()
+    await mountChart(
+      <TradingChart
+        data={source}
+        visibleTimeRange={{
+          from: source[0]!.time - 100 * HOUR,
+          to: source[0]!.time - 50 * HOUR,
+        }}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    expect(screen.getByRole('img')).toHaveAccessibleName(/chart with 40 bars/)
+    expect(onVisibleTimeRangeChange).not.toHaveBeenCalled()
+  })
+
+  it('reports a synchronized range request without moving a controlled receiver', async () => {
+    const bars = series(100)
+    const requestedRange = { from: bars[20]!.time, to: bars[50]!.time }
+    const onVisibleTimeRangeChange = vi.fn()
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncTimeScale>
+        <TradingChart data={bars} symbol="DEMO" />
+        <TradingChart
+          data={bars}
+          symbol="ACME"
+          visibleTimeRange={requestedRange}
+          onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+        />
+      </TradingChartGrid>,
+    )
+    const plots = [
+      ...view.container.querySelectorAll<HTMLElement>('.tc-chart__plot'),
+    ]
+    const mains = [
+      ...view.container.querySelectorAll<HTMLCanvasElement>(
+        'canvas.tc-chart__canvas',
+      ),
+    ]
+    const overlays = [
+      ...view.container.querySelectorAll<HTMLCanvasElement>(
+        'canvas.tc-chart__overlay',
+      ),
+    ]
+    for (const plot of plots) {
+      Object.defineProperty(plot, 'clientWidth', {
+        value: PLOT_WIDTH,
+        configurable: true,
+      })
+      Object.defineProperty(plot, 'clientHeight', {
+        value: PLOT_HEIGHT,
+        configurable: true,
+      })
+    }
+    window.dispatchEvent(new Event('resize'))
+    await waitFor(() =>
+      expect(mains.every((canvas) => canvas.width === PLOT_WIDTH)).toBe(true),
+    )
+    const sourceBefore = candleWicks(contexts.get(mains[0]!))
+    const receiverBefore = candleWicks(contexts.get(mains[1]!))
+    fireEvent.wheel(overlays[0]!, {
+      clientX: PLOT_WIDTH / 2,
+      clientY: PLOT_HEIGHT / 2,
+      deltaY: -120,
+    })
+    await waitFor(() => expect(onVisibleTimeRangeChange).toHaveBeenCalled())
+    expect(candleWicks(contexts.get(mains[0]!))).not.toEqual(sourceBefore)
+    expect(candleWicks(contexts.get(mains[1]!))).toEqual(receiverBefore)
+    const requested = onVisibleTimeRangeChange.mock.lastCall![0] as {
+      from: number
+      to: number
+    }
+    expect(requested.to).toBeGreaterThan(requested.from)
+  })
+
   it('keeps a selected day at one day when the plot expands', async () => {
     const { container, main } = await mountChart(<TradingChart />)
     const tab = screen.getByRole('button', {
@@ -1035,6 +2162,264 @@ describe('TradingChart series styles', () => {
     expect(candleWicks(contexts.get(main))).toEqual(wicks)
   })
 
+  it('shows Line Break bars in source-time slots and retains raw-study alignment', async () => {
+    const prices = [10, 11, 12, 13, 12.5, 11, 10]
+    const source = prices.map((close, index) => ({
+      time: END - (prices.length - 1 - index) * HOUR,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: index + 1,
+    }))
+    await mountChart(
+      <TradingChart
+        data={source}
+        defaultIndicators={[
+          {
+            instanceId: 'linebreak-sma',
+            definitionId: 'sma',
+            inputs: { period: 3 },
+          },
+        ]}
+      />,
+    )
+    const study = screen.getByRole('group', { name: 'Moving Average values' })
+    const sourceStudy = study.textContent
+    pick('Line Break')
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(
+        /Line Break chart with 7 bars/,
+      ),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Moving Average values' })
+          .textContent,
+      ).toBe(sourceStudy),
+    )
+  })
+
+  it('shows ATR Renko bricks while keeping indicators on the source bars', async () => {
+    const prices = [10, 12, 14, 10, 4]
+    const source = prices.map((close, index) => ({
+      time: END - (prices.length - 1 - index) * HOUR,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: index + 1,
+    }))
+    await mountChart(
+      <TradingChart
+        data={source}
+        defaultIndicators={[
+          {
+            instanceId: 'renko-sma',
+            definitionId: 'sma',
+            inputs: { period: 3 },
+          },
+        ]}
+      />,
+    )
+    const study = screen.getByRole('group', { name: 'Moving Average values' })
+    const sourceStudy = study.textContent
+    pick('Renko')
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(
+        /Renko chart with 2 bars/,
+      ),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Chart style: Renko' }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(study.textContent).toBe(sourceStudy))
+    pick('Candles')
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(
+        /candlestick chart with 5 bars/,
+      ),
+    )
+    await waitFor(() => expect(study.textContent).toBe(sourceStudy))
+  })
+
+  it('shows Kagi steps in source-time slots and keeps indicators and crosshair on source bars', async () => {
+    const closes = [100, 102, 103, 101.9, 100, 103.1, 99]
+    const source = closes.map((close, index) => ({
+      time: END - (closes.length - 1 - index) * HOUR,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: index + 1,
+    }))
+    const onCrosshairMove = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart
+        data={source}
+        defaultIndicators={[
+          {
+            instanceId: 'kagi-sma',
+            definitionId: 'sma',
+            inputs: { period: 3 },
+          },
+        ]}
+        kagiReversalPercent={1}
+        onCrosshairMove={onCrosshairMove}
+      />,
+    )
+    const study = screen.getByRole('group', { name: 'Moving Average values' })
+    const sourceStudy = study.textContent
+    const sourceX = candleWicks(contexts.get(main))[3]! + 0.5
+    pick('Kagi')
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(
+        /Kagi chart with 7 bars/,
+      ),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Chart style: Kagi' }),
+    ).toBeInTheDocument()
+    expect(study.textContent).toBe(sourceStudy)
+
+    overlay.dispatchEvent(
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: sourceX,
+        clientY: 100,
+      }),
+    )
+    await waitFor(() => expect(onCrosshairMove).toHaveBeenCalled())
+    expect(onCrosshairMove.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({
+        time: source[3]!.time,
+        bar: expect.objectContaining(source[3]!),
+      }),
+    )
+  })
+
+  it('shows Point & Figure columns and maps crosshair to the source bar', async () => {
+    const closes = [100, 101, 103, 102.5, 100, 98, 101]
+    const source = closes.map((close, index) => ({
+      time: END - (closes.length - 1 - index) * HOUR,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: index + 1,
+    }))
+    const onCrosshairMove = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart
+        data={source}
+        defaultIndicators={[
+          {
+            instanceId: 'point-figure-sma',
+            definitionId: 'sma',
+            inputs: { period: 3 },
+          },
+        ]}
+        pointAndFigureBoxSizePercent={1}
+        pointAndFigureReversalBoxes={3}
+        onCrosshairMove={onCrosshairMove}
+      />,
+    )
+    const study = screen.getByRole('group', { name: 'Moving Average values' })
+    const sourceStudy = study.textContent
+    pick('Point & Figure')
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(
+        /Point & Figure chart with 3 bars/,
+      ),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Chart style: Point & Figure' }),
+    ).toBeInTheDocument()
+    expect(study.textContent).toBe(sourceStudy)
+    await nextFrame(main)
+
+    const oMark = contexts
+      .get(main)
+      ?.calls.find(
+        (call) =>
+          call.op === 'arc' && call.style.strokeStyle === lightTheme.downColor,
+      )
+    expect(oMark).toBeDefined()
+    overlay.dispatchEvent(
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: Number(oMark?.args[0]),
+        clientY: 100,
+      }),
+    )
+    await waitFor(() =>
+      expect(onCrosshairMove.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({
+          time: source[5]!.time,
+          bar: expect.objectContaining(source[5]!),
+        }),
+      ),
+    )
+  })
+
+  it('shows Range bars and maps crosshair time to the underlying source bar', async () => {
+    const closes = [100, 101, 103, 99, 100]
+    const source = closes.map((close, index) => ({
+      time: END - (closes.length - 1 - index) * HOUR,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: index + 1,
+    }))
+    const onCrosshairMove = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart
+        data={source}
+        defaultIndicators={[
+          {
+            instanceId: 'range-sma',
+            definitionId: 'sma',
+            inputs: { period: 3 },
+          },
+        ]}
+        rangeBarSizePercent={1}
+        onCrosshairMove={onCrosshairMove}
+      />,
+    )
+    const study = screen.getByRole('group', { name: 'Moving Average values' })
+    const sourceStudy = study.textContent
+    pick('Range')
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(
+        /Range chart with 8 bars/,
+      ),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Chart style: Range' }),
+    ).toBeInTheDocument()
+    expect(study.textContent).toBe(sourceStudy)
+    await nextFrame(main)
+
+    const sourceX = candleWicks(contexts.get(main))[0]!
+    overlay.dispatchEvent(
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: sourceX,
+        clientY: 100,
+      }),
+    )
+    await waitFor(() => {
+      const event = onCrosshairMove.mock.lastCall?.[0]
+      expect(event).toBeTruthy()
+      if (!event) return
+      const sourceBar = source.find((bar) => bar.time === event.time)
+      expect(sourceBar).toBeDefined()
+      if (sourceBar)
+        expect(event.bar).toEqual(expect.objectContaining(sourceBar))
+    })
+  })
+
   it('keeps the active range and style across theme changes', async () => {
     const { main, rerender } = await mountChart(
       <TradingChart defaultChartStyle="line" />,
@@ -1052,6 +2437,145 @@ describe('TradingChart series styles', () => {
 })
 
 describe('TradingChart chart settings', () => {
+  it('toggles horizontal and vertical grid lines independently and saves both settings', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const countGridLines = () =>
+      lastFrame(contexts.get(main)).filter(
+        (call) =>
+          call.op === 'lineTo' &&
+          call.style.strokeStyle === lightTheme.gridColor,
+      ).length
+    await waitFor(() => expect(countGridLines()).toBeGreaterThan(0))
+    const initialCount = countGridLines()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }))
+    const horizontal = screen.getByRole('checkbox', {
+      name: 'Show horizontal grid lines',
+    })
+    const vertical = screen.getByRole('checkbox', {
+      name: 'Show vertical grid lines',
+    })
+    expect(horizontal).toBeChecked()
+    expect(vertical).toBeChecked()
+    fireEvent.click(horizontal)
+    await waitFor(() => expect(countGridLines()).toBeLessThan(initialCount))
+    expect(countGridLines()).toBeGreaterThan(0)
+    fireEvent.click(vertical)
+    await waitFor(() => expect(countGridLines()).toBe(0))
+    expect(
+      lastFrame(contexts.get(main)).some((call) => call.op === 'fillText'),
+    ).toBe(true)
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Chart settings' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'No chart grid' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content)).toMatchObject({
+      showHorizontalGrid: false,
+      showVerticalGrid: false,
+    })
+  })
+
+  it('hides and restores only main price-pane volume bars', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const hasPricePaneVolume = () =>
+      lastFrame(contexts.get(main)).some(
+        (call) =>
+          call.op === 'fillRect' &&
+          (call.style.fillStyle === lightTheme.volumeUpColor ||
+            call.style.fillStyle === lightTheme.volumeDownColor),
+      )
+    await waitFor(() => expect(hasPricePaneVolume()).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Status line' }))
+    const overlayVolume = screen.getByRole('checkbox', {
+      name: 'Show volume bars in price plot',
+    })
+    expect(overlayVolume).toBeChecked()
+    fireEvent.click(overlayVolume)
+    await waitFor(() => expect(hasPricePaneVolume()).toBe(false))
+    expect(screen.getByRole('checkbox', { name: 'Show volume' })).toBeChecked()
+    fireEvent.click(overlayVolume)
+    await waitFor(() => expect(hasPricePaneVolume()).toBe(true))
+    fireEvent.click(overlayVolume)
+    await waitFor(() => expect(hasPricePaneVolume()).toBe(false))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Chart settings' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Hidden price volume' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).showVolumeOverlay).toBe(false)
+  })
+
+  it('hides and restores the last-price guide while keeping legend readings', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const hasLatestGuide = () =>
+      lastFrame(contexts.get(main)).some(
+        (call) =>
+          call.op === 'lineTo' &&
+          String(call.style.lineDash) === '1,3' &&
+          (call.style.strokeStyle === lightTheme.upColor ||
+            call.style.strokeStyle === lightTheme.downColor),
+      )
+    await waitFor(() => expect(hasLatestGuide()).toBe(true))
+    const legendClose = () =>
+      document.querySelector('.tc-legend__field--close')?.textContent
+    const closeReading = legendClose()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Scales' }))
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'Show last price line',
+    })
+    expect(checkbox).toBeChecked()
+    fireEvent.click(checkbox)
+    await waitFor(() => expect(hasLatestGuide()).toBe(false))
+    expect(legendClose()).toBeDefined()
+    expect(legendClose()).toBe(closeReading)
+    fireEvent.click(checkbox)
+    await waitFor(() => expect(hasLatestGuide()).toBe(true))
+    fireEvent.click(checkbox)
+    await waitFor(() => expect(hasLatestGuide()).toBe(false))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Chart settings' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Hidden last price line' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).showLastPriceLine).toBe(false)
+  })
+
   it('changes status visibility and theme from the dialog and keeps changes after close', async () => {
     const { container } = await mountChart(<TradingChart />)
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
@@ -1431,6 +2955,40 @@ describe('TradingChart chrome', () => {
     ).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('removes all drawings through Quick Search with one undo step', async () => {
+    const { overlay } = await mountChart(<TradingChart />)
+    fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Horizontal line' }),
+    )
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 220, clientY: 110 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 220, clientY: 110 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Quick search' })
+    fireEvent.change(
+      within(dialog).getByRole('searchbox', {
+        name: 'Search drawings, settings and functions',
+      }),
+      { target: { value: 'Remove all drawings' } },
+    )
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Remove all drawings' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Horizontal line/ }),
+    ).toBeInTheDocument()
+  })
+
   it('pans with one touch and pinches the visible bars around the midpoint', async () => {
     const { main, overlay } = await mountChart(
       <TradingChart data={series(1000)} />,
@@ -1649,6 +3207,62 @@ describe('TradingChart chrome', () => {
     ).toBeInTheDocument()
   })
 
+  it('opens the Time scale menu on right-click and keeps context zones separate', async () => {
+    const { overlay } = await mountChart(<TradingChart />)
+    const day = screen.getByRole('button', {
+      name: '1 day in 1 minute intervals',
+    })
+    fireEvent.click(day)
+    expect(day).toHaveAttribute('aria-pressed', 'true')
+    const timeAxis = { clientX: 320, clientY: PLOT_HEIGHT - 12 }
+    expect(fireEvent.contextMenu(overlay, timeAxis)).toBe(false)
+    let menu = await screen.findByRole('menu', { name: 'Time scale' })
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Go to date' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('menu', { name: 'Time scale' })).toBeNull(),
+    )
+    expect(screen.getByRole('img')).toHaveFocus()
+    expect(day).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.contextMenu(overlay, timeAxis)
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Reset chart view' }),
+    )
+    expect(day).not.toHaveAttribute('aria-pressed', 'true')
+    fireEvent.contextMenu(overlay, timeAxis)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Go to date' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Go to date' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Go to date' }), {
+      key: 'Escape',
+    })
+
+    expect(
+      fireEvent.contextMenu(overlay, {
+        clientX: PLOT_WIDTH - 10,
+        clientY: 120,
+      }),
+    ).toBe(false)
+    expect(
+      screen
+        .getAllByRole('menu')
+        .map((menu) => menu.getAttribute('aria-label')),
+    ).toEqual(['Price scale'])
+    expect(screen.queryByRole('menu', { name: 'Time scale' })).toBeNull()
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Price scale' }), {
+      key: 'Escape',
+    })
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    expect(
+      await screen.findByRole('menu', { name: 'Chart context menu' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: 'Time scale' })).toBeNull()
+  })
+
   it('shows on-demand time-axis navigation and applies zoom', async () => {
     const { main, overlay } = await mountChart(
       <TradingChart data={series(1000)} />,
@@ -1682,7 +3296,7 @@ describe('TradingChart chrome', () => {
     ).toBeNull()
   })
 
-  it('opens the indicator picker with the five implemented studies', async () => {
+  it('opens the indicator picker with the forty-three implemented studies', async () => {
     await mountChart(<TradingChart />)
     fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
     const dialog = screen.getByRole('dialog', { name: 'Indicators' })
@@ -1691,7 +3305,27 @@ describe('TradingChart chrome', () => {
     ).toBeInTheDocument()
     expect(
       within(dialog).getByRole('button', {
+        name: 'Price Volume Trend, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
         name: 'Exponential Moving Average, Overlay',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Hull Moving Average, Overlay',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: "Kaufman's Adaptive Moving Average, Overlay",
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Volume Weighted Moving Average, Overlay',
       }),
     ).toBeInTheDocument()
     expect(
@@ -1700,15 +3334,707 @@ describe('TradingChart chrome', () => {
       }),
     ).toBeInTheDocument()
     expect(
+      within(dialog).getByRole('button', {
+        name: 'True Strength Index, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Chande Momentum Oscillator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Choppiness Index, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Bollinger %B, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Bollinger Bandwidth, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Ichimoku Cloud, Overlay',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Volume Profile, Visible Range, Overlay',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Ultimate Oscillator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
       within(dialog).getByRole('button', { name: 'MACD, Separate pane' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Percentage Price Oscillator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'TRIX, Separate pane' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Awesome Oscillator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'VWAP, Overlay' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Pivot Points Standard, Overlay',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Stochastic RSI, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Chaikin Oscillator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Chaikin Volatility, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Chaikin Money Flow, Separate pane',
+      }),
     ).toBeInTheDocument()
     expect(
       within(dialog).getByRole('button', { name: 'Bollinger Bands, Overlay' }),
     ).toBeInTheDocument()
     expect(
+      within(dialog).getByRole('button', { name: 'Ichimoku Cloud, Overlay' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'Keltner Channels, Overlay' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Donchian Channels, Overlay',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'Supertrend, Overlay' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Williams %R, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Aroon Indicator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Accumulation/Distribution Line, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: "Elder's Force Index, Separate pane",
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'Volume, Separate pane' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Stochastic Oscillator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Average True Range, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Average Directional Index, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Vortex Indicator, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Commodity Channel Index, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Rate of Change, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Money Flow Index, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'On-Balance Volume, Separate pane',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', {
+        name: 'Parabolic SAR, Overlay',
+      }),
+    ).toBeInTheDocument()
+    expect(
       within(dialog).getByRole('searchbox', { name: 'Search indicators' }),
     ).toBeInTheDocument()
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  })
+
+  it('recalculates Volume Profile after pan and data replacement in transformed styles', async () => {
+    const profileBars: Bar[] = series(1400).map((bar, index) => {
+      const broadRange = index >= 1390
+      const centre = broadRange ? 150 : 100
+      return {
+        ...bar,
+        open: centre,
+        high: broadRange ? 200 : centre,
+        low: broadRange ? 100 : centre,
+        close: centre,
+        volume: 10,
+      }
+    })
+    const onVisibleTimeRangeChange = vi.fn()
+    const onIntervalChange = vi.fn()
+    const defaultIndicators = [
+      {
+        instanceId: 'vpvr-visible-range',
+        definitionId: 'volumeProfileVisibleRange',
+        inputs: { rows: 24, valueAreaPercent: 70 },
+      },
+    ]
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart
+        data={profileBars}
+        defaultChartStyle="heikinAshi"
+        defaultIndicators={defaultIndicators}
+        interval="1h"
+        onIntervalChange={onIntervalChange}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    const getProfileFillCount = () =>
+      lastFrame(contexts.get(main)).filter(
+        (call) =>
+          call.op === 'fillRect' &&
+          (call.style.fillStyle === lightTheme.volumeUpColor ||
+            call.style.fillStyle === lightTheme.volumeDownColor) &&
+          Number(call.args[0]) >= PLOT_WIDTH * 0.6 &&
+          Number(call.args[1]) < PLOT_HEIGHT * 0.75 &&
+          Number(call.args[3]) < 30,
+      ).length
+    await waitFor(() => expect(getProfileFillCount()).toBeGreaterThan(10))
+    expect(onVisibleTimeRangeChange).not.toHaveBeenCalled()
+
+    await act(async () => {
+      dragPlot(overlay, [0, 250], [650, 250])
+      dragPlot(overlay, [0, 250], [650, 250])
+    })
+    await waitFor(() => expect(onVisibleTimeRangeChange).toHaveBeenCalled())
+    expect(onVisibleTimeRangeChange.mock.lastCall?.[0].from).toBeLessThan(
+      profileBars[700]!.time,
+    )
+    await waitFor(() => expect(getProfileFillCount()).toBeLessThan(10))
+
+    const replacementBars: Bar[] = series(1400).map((bar, index) => ({
+      ...bar,
+      time: END - (1399 - index) * 4 * HOUR,
+      open: 150,
+      high: 200,
+      low: 100,
+      close: 150,
+      volume: 10,
+    }))
+    rerender(
+      <TradingChart
+        data={replacementBars}
+        defaultChartStyle="heikinAshi"
+        defaultIndicators={defaultIndicators}
+        interval="4h"
+        onIntervalChange={onIntervalChange}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+      />,
+    )
+    await waitFor(() => expect(getProfileFillCount()).toBeGreaterThan(10))
+  })
+
+  it('adds and restores Volume Profile settings from Quick Search and layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const chartData = series(80).map((bar, index) => ({
+      ...bar,
+      open: 100 + index,
+      high: 103 + index,
+      low: 98 + index,
+      close: 101 + index,
+      volume: 100 + index,
+    }))
+    await mountChart(<TradingChart data={chartData} layoutStorage={storage} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+    const quickSearch = await screen.findByRole('searchbox', {
+      name: 'Search drawings, settings and functions',
+    })
+    fireEvent.change(quickSearch, { target: { value: 'Indicators' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Volume Profile, Visible Range, Overlay',
+      }),
+    )
+    await screen.findByRole('group', {
+      name: 'Volume Profile, Visible Range values',
+    })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Volume Profile, Visible Range',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Rows' })).toHaveValue(24)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Value Area (%)' }),
+    ).toHaveValue(70)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Rows' }), {
+      target: { value: '12' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Value Area (%)' }),
+      {
+        target: { value: '80' },
+      },
+    )
+    fireEvent.keyDown(
+      screen.getByRole('dialog', {
+        name: 'Volume Profile, Visible Range settings',
+      }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Volume Profile, Visible Range settings',
+        }),
+      ).toBeNull(),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Volume Profile layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'volumeProfileVisibleRange',
+        inputs: { rows: 12, valueAreaPercent: 80 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Remove Volume Profile, Visible Range',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', {
+          name: 'Volume Profile, Visible Range values',
+        }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Volume Profile layout',
+      }),
+    )
+    await screen.findByRole('group', {
+      name: 'Volume Profile, Visible Range values',
+    })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Volume Profile, Visible Range',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Rows' })).toHaveValue(12)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Value Area (%)' }),
+    ).toHaveValue(80)
+  })
+
+  it('places a fixed-range Volume Profile with two distinct bar clicks', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Prediction and measurement tools',
+      }),
+    )
+    const menu = await screen.findByRole('menu', {
+      name: 'Prediction and measurement tools',
+    })
+    fireEvent.click(
+      within(menu).getByRole('menuitemradio', {
+        name: 'Fixed Range Volume Profile',
+      }),
+    )
+    const candles = candleWicks(contexts.get(main))
+    const firstX = candles[1]! + 0.5
+    fireEvent.pointerMove(overlay, { clientX: firstX, clientY: 180 })
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: firstX,
+      clientY: 180,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: firstX,
+      clientY: 180,
+    })
+    expect(
+      screen.getByRole('button', {
+        name: 'Prediction and measurement tools',
+      }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.pointerMove(overlay, { clientX: firstX, clientY: 200 })
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: firstX,
+      clientY: 200,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: firstX,
+      clientY: 200,
+    })
+    expect(
+      screen.queryByRole('group', {
+        name: 'Fixed Range Volume Profile 1',
+      }),
+    ).toBeNull()
+    fireEvent.pointerMove(overlay, {
+      clientX: candles[8]! + 0.5,
+      clientY: 220,
+    })
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: candles[8]! + 0.5,
+      clientY: 220,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: candles[8]! + 0.5,
+      clientY: 220,
+    })
+    fireEvent.pointerMove(overlay, {
+      clientX: candles[14]! + 0.5,
+      clientY: 240,
+    })
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: candles[14]! + 0.5,
+      clientY: 240,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: candles[14]! + 0.5,
+      clientY: 240,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      screen.getByRole('treeitem', {
+        name: 'Fixed Range Volume Profile 1',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(
+      lastFrame(contexts.get(main)).some(
+        (call) =>
+          call.op === 'fillRect' &&
+          call.style.fillStyle === lightTheme.volumeUpColor,
+      ),
+    ).toBe(true)
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Fixed profile layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([])
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'fixedRangeVolumeProfile',
+        anchors: expect.arrayContaining([
+          expect.objectContaining({ time: series(80)[8]!.time }),
+          expect.objectContaining({ time: series(80)[14]!.time }),
+        ]),
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Redo' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Fixed Range Volume Profile 1',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Ichimoku Cloud from Quick Search, edits its periods and saves layout inputs', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const chartData = series(80).map((bar, index) => ({
+      ...bar,
+      open: 100 + index,
+      high: 103 + index,
+      low: 98 + index,
+      close: 101 + index,
+    }))
+    const { main } = await mountChart(
+      <TradingChart data={chartData} layoutStorage={storage} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+    const quickSearch = await screen.findByRole('searchbox', {
+      name: 'Search drawings, settings and functions',
+    })
+    fireEvent.change(quickSearch, { target: { value: 'Indicators' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Ichimoku Cloud, Overlay' }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Ichimoku Cloud values',
+    })
+    expect(values).toHaveTextContent('Ichimoku')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Ichimoku Cloud' }),
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Conversion length' }),
+    ).toHaveValue(9)
+    expect(screen.getByRole('spinbutton', { name: 'Base length' })).toHaveValue(
+      26,
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Span B length' }),
+    ).toHaveValue(52)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Displacement' }),
+    ).toHaveValue(26)
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Conversion length' }),
+      {
+        target: { value: '5' },
+      },
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Base length' }), {
+      target: { value: '10' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Span B length' }),
+      {
+        target: { value: '20' },
+      },
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Displacement' }), {
+      target: { value: '8' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Ichimoku Cloud settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Ichimoku Cloud settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(contexts.get(main)).some(
+          (call) =>
+            call.op === 'fill' &&
+            call.style.fillStyle === lightTheme.upFillColor,
+        ),
+      ).toBe(true),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Ichimoku layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'ichimokuCloud',
+        inputs: {
+          conversionLength: 5,
+          baseLength: 10,
+          spanBLength: 20,
+          displacement: 8,
+        },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Ichimoku Cloud' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Ichimoku Cloud values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Ichimoku layout',
+      }),
+    )
+    await screen.findByRole('group', { name: 'Ichimoku Cloud values' })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Ichimoku Cloud' }),
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Conversion length' }),
+    ).toHaveValue(5)
+    expect(screen.getByRole('spinbutton', { name: 'Base length' })).toHaveValue(
+      10,
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Span B length' }),
+    ).toHaveValue(20)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Displacement' }),
+    ).toHaveValue(8)
+  })
+
+  it('adds Price Volume Trend and restores its signed pane from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Price Volume Trend, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Price Volume Trend values',
+    })
+    expect(values).toHaveTextContent('PVT')
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 1000,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'PVT layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'priceVolumeTrend', inputs: {} }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Price Volume Trend' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Price Volume Trend values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout PVT layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Price Volume Trend values' })
   })
 
   it('adds a searchable built-in indicator and draws its overlay', async () => {
@@ -1727,6 +4053,4224 @@ describe('TradingChart chrome', () => {
             call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
         ),
       ).toBe(true),
+    )
+  })
+
+  it('adds Volume Weighted Moving Average and restores its settings from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Volume Weighted Moving Average, Overlay',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Volume Weighted Moving Average values',
+    })
+    expect(values).toHaveTextContent('VWMA')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Volume Weighted Moving Average',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', {
+        name: 'Volume Weighted Moving Average settings',
+      }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Volume Weighted Moving Average settings',
+        }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#26a69a',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 110,
+            low: 90,
+            close: 105,
+            volume: 100000,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'VWMA layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'vwma',
+        inputs: { period: 5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Remove Volume Weighted Moving Average',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', {
+          name: 'Volume Weighted Moving Average values',
+        }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout VWMA layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', {
+      name: 'Volume Weighted Moving Average values',
+    })
+  })
+
+  it('adds Volume as a separate histogram and preserves price-pane volume bars', async () => {
+    const volumeBars: Bar[] = [
+      { time: END, open: 10, high: 13, low: 9, close: 12, volume: 10 },
+      {
+        time: END + 60_000,
+        open: 12,
+        high: 13,
+        low: 8,
+        close: 9,
+        volume: 20,
+      },
+      {
+        time: END + 120_000,
+        open: 10,
+        high: 13,
+        low: 9,
+        close: 10,
+        volume: 30,
+      },
+    ]
+    const { main, rerender } = await mountChart(
+      <TradingChart data={volumeBars} />,
+    )
+    const context = contexts.get(main)
+    const priceVolumeColumns = () =>
+      lastFrame(context).filter(
+        (call) =>
+          call.op === 'fillRect' &&
+          [lightTheme.volumeUpColor, lightTheme.volumeDownColor].includes(
+            String(call.style.fillStyle),
+          ),
+      )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Volume, Separate pane' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Volume values' }),
+      ).toBeInTheDocument(),
+    )
+    expect(priceVolumeColumns()).toHaveLength(3)
+    const previousValues = screen.getByRole('group', {
+      name: 'Volume values',
+    }).textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...volumeBars,
+          {
+            time: END + 180_000,
+            open: 10,
+            high: 14,
+            low: 9,
+            close: 13,
+            volume: 200,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Volume values' }).textContent,
+      ).not.toBe(previousValues),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Volume' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'Volume values' })).toBeNull(),
+    )
+    expect(priceVolumeColumns().length).toBeGreaterThan(0)
+  })
+
+  it('adds and configures Stochastic Oscillator in a separate pane', async () => {
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(60)} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Stochastic Oscillator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Stochastic Oscillator values',
+    })
+    expect(values).toHaveTextContent('%K')
+    expect(values).toHaveTextContent('%D')
+    const stochasticLines = () =>
+      lastFrame(context).filter(
+        (call) =>
+          call.op === 'stroke' &&
+          ['#2962ff', '#ff6d00'].includes(String(call.style.strokeStyle)),
+      )
+    await waitFor(() =>
+      expect(stochasticLines().length).toBeGreaterThanOrEqual(2),
+    )
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Stochastic Oscillator',
+      }),
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Lookback' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: '%K smoothing' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: '%D smoothing' }), {
+      target: { value: '2' },
+    })
+    expect(screen.getByRole('spinbutton', { name: 'Lookback' })).toHaveValue(5)
+    expect(
+      screen.getByRole('spinbutton', { name: '%K smoothing' }),
+    ).toHaveValue(2)
+    expect(
+      screen.getByRole('spinbutton', { name: '%D smoothing' }),
+    ).toHaveValue(2)
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Stochastic Oscillator settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Stochastic Oscillator settings',
+        }),
+      ).toBeNull(),
+    )
+    const beforeAppend = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(60),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 115,
+            volume: 5,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Stochastic Oscillator values' })
+          .textContent,
+      ).not.toBe(beforeAppend),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Stochastic Oscillator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Stochastic Oscillator values' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('adds and configures Average True Range in a separate pane', async () => {
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(30)} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Average True Range, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Average True Range values',
+    })
+    expect(values).toHaveTextContent('ATR')
+    expect(values).toHaveTextContent('2.00')
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#ff6d00',
+        ),
+      ).toBe(true),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Average True Range' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(14)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(5)
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Average True Range settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Average True Range settings' }),
+      ).toBeNull(),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 115,
+            volume: 5,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Average True Range values' })
+          .textContent,
+      ).not.toBe(before),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Average True Range' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Average True Range values' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('adds On-Balance Volume (OBV) and updates cumulative volume from close direction', async () => {
+    const { rerender } = await mountChart(<TradingChart data={series(30)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'On-Balance Volume, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'On-Balance Volume values',
+    })
+    expect(values).toHaveTextContent('OBV')
+    expect(values).toHaveTextContent('0.00')
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 110,
+            close: 115,
+            volume: 5,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'On-Balance Volume values' }),
+      ).toHaveTextContent('5.00'),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove On-Balance Volume' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'On-Balance Volume values' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('saves and restores On-Balance Volume through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(30)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'On-Balance Volume, Separate pane',
+      }),
+    )
+    await screen.findByRole('group', { name: 'On-Balance Volume values' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'OBV layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'obv', inputs: {} }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove On-Balance Volume' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'On-Balance Volume values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout OBV layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'On-Balance Volume values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Supertrend, edits ATR inputs and restores its overlay from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Supertrend, Overlay' }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Supertrend values',
+    })
+    expect(values).toHaveTextContent('Supertrend')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Supertrend' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'ATR length' })).toHaveValue(
+      10,
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Multiplier' })).toHaveValue(
+      3,
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'ATR length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Multiplier' }), {
+      target: { value: '2' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Supertrend settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Supertrend settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#089981',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 115,
+            low: 90,
+            close: 92,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Supertrend layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'supertrend',
+        inputs: { period: 5, multiplier: 2 },
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Supertrend' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Supertrend values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Supertrend layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Supertrend values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Bollinger Bandwidth, edits its inputs and restores from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(35)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Bollinger Bandwidth, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Bollinger Bandwidth values',
+    })
+    expect(values).toHaveTextContent('BBW')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Bollinger Bandwidth' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    expect(screen.getByRole('spinbutton', { name: 'Deviation' })).toHaveValue(2)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Deviation' }), {
+      target: { value: '0.5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Bollinger Bandwidth settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Bollinger Bandwidth settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(35),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Bandwidth layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'bollingerBandwidth',
+        inputs: { period: 5, deviation: 0.5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Bollinger Bandwidth' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Bollinger Bandwidth values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Bandwidth layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Bollinger Bandwidth values' })
+  })
+
+  it('adds Bollinger Bandwidth, edits inputs and restores its layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(35)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Bollinger Bandwidth, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Bollinger Bandwidth values',
+    })
+    expect(values).toHaveTextContent('BBW')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Bollinger Bandwidth' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    expect(screen.getByRole('spinbutton', { name: 'Deviation' })).toHaveValue(2)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Deviation' }), {
+      target: { value: '0.5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Bollinger Bandwidth settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Bollinger Bandwidth settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(35),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Bandwidth layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'bollingerBandwidth',
+        inputs: { period: 5, deviation: 0.5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Bollinger Bandwidth' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Bollinger Bandwidth values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Bandwidth layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Bollinger Bandwidth values' })
+  })
+
+  it('adds Bollinger %B, edits its inputs and restores from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(35)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Bollinger %B, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Bollinger %B values',
+    })
+    expect(values).toHaveTextContent('%B')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Bollinger %B' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    expect(screen.getByRole('spinbutton', { name: 'Deviation' })).toHaveValue(2)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Deviation' }), {
+      target: { value: '0.5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Bollinger %B settings' }),
+      {
+        key: 'Escape',
+      },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Bollinger %B settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(35),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: '%B layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'bollingerPercentB',
+        inputs: { period: 5, deviation: 0.5 },
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Bollinger %B' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Bollinger %B values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout %B layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Bollinger %B values' })
+  })
+
+  it('adds Choppiness Index, edits its period and restores from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(35)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Choppiness Index, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Choppiness Index values',
+    })
+    expect(values).toHaveTextContent('CHOP')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Choppiness Index' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(14)
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveAttribute(
+      'min',
+      '2',
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Choppiness Index settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Choppiness Index settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(35),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'CHOP layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'choppinessIndex',
+        inputs: { period: 5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Choppiness Index' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Choppiness Index values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout CHOP layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Choppiness Index values' })
+  })
+
+  it('adds Chaikin Volatility and restores both lengths from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(45)} layoutStorage={storage} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Chaikin Volatility, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Chaikin Volatility values',
+    })
+    expect(values).toHaveTextContent('Chaikin Vol')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Chaikin Volatility' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(10)
+    expect(screen.getByRole('spinbutton', { name: 'ROC length' })).toHaveValue(
+      10,
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'ROC length' }), {
+      target: { value: '3' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Chaikin Volatility settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chaikin Volatility settings' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Chaikin Volatility layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'chaikinVolatility',
+        inputs: { length: 5, rocLength: 3 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Chaikin Volatility' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Chaikin Volatility values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Chaikin Volatility layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Chaikin Volatility values' })
+  })
+
+  it('adds Chande Momentum Oscillator and restores its period from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(35)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Chande Momentum Oscillator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Chande Momentum Oscillator values',
+    })
+    expect(values).toHaveTextContent('CMO')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Chande Momentum Oscillator',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(14)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '3' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', {
+        name: 'Chande Momentum Oscillator settings',
+      }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Chande Momentum Oscillator settings',
+        }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(35),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'CMO layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'chandeMomentumOscillator',
+        inputs: { period: 3 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Chande Momentum Oscillator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', {
+          name: 'Chande Momentum Oscillator values',
+        }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout CMO layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', {
+      name: 'Chande Momentum Oscillator values',
+    })
+  })
+
+  it('adds Ultimate Oscillator, edits periods and restores from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(45)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Ultimate Oscillator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Ultimate Oscillator values',
+    })
+    expect(values).toHaveTextContent('UO')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Ultimate Oscillator' }),
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Short length' }),
+    ).toHaveValue(7)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Medium length' }),
+    ).toHaveValue(14)
+    expect(screen.getByRole('spinbutton', { name: 'Long length' })).toHaveValue(
+      28,
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Short length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Medium length' }),
+      {
+        target: { value: '3' },
+      },
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Long length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Ultimate Oscillator settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Ultimate Oscillator settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(45),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'UO layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'ultimateOscillator',
+        inputs: { shortPeriod: 2, mediumPeriod: 3, longPeriod: 5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Ultimate Oscillator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Ultimate Oscillator values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout UO layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Ultimate Oscillator values' })
+  })
+
+  it('adds True Strength Index and restores its smoothing settings from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(45)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'True Strength Index, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'True Strength Index values',
+    })
+    expect(values).toHaveTextContent('TSI')
+    expect(values).toHaveTextContent('Signal')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for True Strength Index' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Long length' })).toHaveValue(
+      25,
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Short length' }),
+    ).toHaveValue(13)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Signal length' }),
+    ).toHaveValue(7)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Long length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Short length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Signal length' }),
+      {
+        target: { value: '2' },
+      },
+    )
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'True Strength Index settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'True Strength Index settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(45),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'TSI layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'trueStrengthIndex',
+        inputs: { long: 2, short: 2, signal: 2 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove True Strength Index' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'True Strength Index values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout TSI layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'True Strength Index values' })
+  })
+
+  it('adds Average Directional Index and restores its pane settings from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(45)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Average Directional Index, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Average Directional Index values',
+    })
+    expect(values).toHaveTextContent('ADX')
+    expect(values).toHaveTextContent('+DI')
+    expect(values).toHaveTextContent('−DI')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Average Directional Index',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(14)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '3' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', {
+        name: 'Average Directional Index settings',
+      }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Average Directional Index settings',
+        }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#089981',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(45),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'ADX layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'averageDirectionalIndex',
+        inputs: { period: 3 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Average Directional Index' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', {
+          name: 'Average Directional Index values',
+        }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout ADX layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', {
+      name: 'Average Directional Index values',
+    })
+  })
+
+  it('adds Price Volume Trend, updates it from revised bars and restores layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Price Volume Trend, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Price Volume Trend values',
+    })
+    expect(values).toHaveTextContent('PVT')
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 1000,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'PVT layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'priceVolumeTrend', inputs: {} }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Price Volume Trend' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Price Volume Trend values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout PVT layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Price Volume Trend values' })
+  })
+
+  it('starts Bar Replay at a clicked bar, steps, exits and restores all data', async () => {
+    const replayData = series(40).map((bar, index) => ({
+      ...bar,
+      open: 100 + index,
+      high: 101 + index,
+      low: 99 + index,
+      close: 100 + index,
+    }))
+    const { overlay, container, rerender } = await mountChart(
+      <TradingChart
+        data={replayData}
+        defaultIndicators={[
+          {
+            instanceId: 'replay-sma',
+            definitionId: 'sma',
+            inputs: { period: 3 },
+          },
+        ]}
+      />,
+    )
+    const stage = container.querySelector<HTMLElement>('.tc-chart__stage')!
+    const replayCount = () => {
+      const label = stage.getAttribute('aria-label') ?? ''
+      return Number(/chart with (\d+) bars/.exec(label)?.[1])
+    }
+    expect(replayCount()).toBe(40)
+    const smaValues = screen.getByRole('group', {
+      name: 'Moving Average values',
+    })
+    const fullSmaValue = smaValues.textContent
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    expect(screen.getByText('Click a bar to start replay')).toBeInTheDocument()
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    await waitFor(() => expect(replayCount()).toBeLessThan(40))
+    const startedAt = replayCount()
+    expect(smaValues.textContent).not.toBe(fullSmaValue)
+    expect(screen.getByLabelText('Replay position')).toHaveTextContent(
+      `${startedAt}/${40}`,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Step one bar' }))
+    await waitFor(() => expect(replayCount()).toBe(startedAt + 1))
+    fireEvent.click(screen.getByRole('button', { name: 'Exit replay' }))
+    await waitFor(() => expect(replayCount()).toBe(40))
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    await waitFor(() => expect(replayCount()).toBeLessThan(40))
+    rerender(
+      <TradingChart
+        symbol="ALT"
+        data={replayData}
+        defaultIndicators={[
+          {
+            instanceId: 'replay-sma',
+            definitionId: 'sma',
+            inputs: { period: 3 },
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(stage.getAttribute('aria-label')).toContain('ALT'),
+    )
+    await waitFor(() => expect(replayCount()).toBe(40))
+    expect(screen.queryByLabelText('Replay position')).toBeNull()
+  })
+
+  it('advances once per second, pauses and stops at the final loaded bar', async () => {
+    const { overlay, container } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const stage = container.querySelector<HTMLElement>('.tc-chart__stage')!
+    const replayCount = () =>
+      Number(
+        /chart with (\d+) bars/.exec(
+          stage.getAttribute('aria-label') ?? '',
+        )?.[1],
+      )
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    await waitFor(() => expect(replayCount()).toBeLessThan(40))
+    vi.useFakeTimers()
+    const initial = replayCount()
+    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(replayCount()).toBe(initial + 1)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause replay' }))
+    const paused = replayCount()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(replayCount()).toBe(paused)
+    for (let step = 0; replayCount() < 39 && step < 40; step++)
+      fireEvent.click(screen.getByRole('button', { name: 'Step one bar' }))
+    expect(replayCount()).toBe(39)
+    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(replayCount()).toBe(40)
+    expect(screen.getByRole('button', { name: 'Play replay' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
+  it('steps Bar Replay with focused arrow keys and ignores keys during selection', async () => {
+    const { overlay, container } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const stage = container.querySelector<HTMLElement>('.tc-chart__stage')!
+    const replayCount = () =>
+      Number(
+        /chart with (\d+) bars/.exec(
+          stage.getAttribute('aria-label') ?? '',
+        )?.[1],
+      )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'ArrowRight' })
+    expect(screen.getByText('Click a bar to start replay')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Replay position')).toBeNull()
+
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    await waitFor(() => expect(replayCount()).toBeLessThan(40))
+    await screen.findByLabelText('Replay position')
+    const replayStage =
+      container.querySelector<HTMLElement>('.tc-chart__stage')!
+    replayStage.focus()
+    expect(document.activeElement).toBe(replayStage)
+    const start = replayCount()
+
+    expect(fireEvent.keyDown(replayStage, { key: 'ArrowRight' })).toBe(false)
+    await waitFor(() => expect(replayCount()).toBe(start + 1))
+    fireEvent.keyDown(replayStage, { key: 'ArrowLeft' })
+    await waitFor(() => expect(replayCount()).toBe(start))
+
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    const playingStart = replayCount()
+    fireEvent.keyDown(replayStage, { key: 'ArrowRight' })
+    expect(replayCount()).toBe(playingStart + 1)
+    expect(
+      screen.getByRole('button', { name: 'Play replay' }),
+    ).toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(replayCount()).toBe(playingStart + 1)
+    vi.useRealTimers()
+
+    for (let step = 0; replayCount() > 1 && step < 40; step++)
+      fireEvent.keyDown(replayStage, { key: 'ArrowLeft' })
+    expect(replayCount()).toBe(1)
+    fireEvent.keyDown(replayStage, { key: 'ArrowLeft' })
+    expect(replayCount()).toBe(1)
+    for (let step = 0; replayCount() < 40 && step < 40; step++)
+      fireEvent.keyDown(replayStage, { key: 'ArrowRight' })
+    expect(replayCount()).toBe(40)
+    fireEvent.keyDown(replayStage, { key: 'ArrowRight' })
+    expect(replayCount()).toBe(40)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit replay' }))
+  })
+
+  it('applies replay speed changes to the next step and keeps single-step exact', async () => {
+    const { overlay, container } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const stage = container.querySelector<HTMLElement>('.tc-chart__stage')!
+    const replayCount = () =>
+      Number(
+        /chart with (\d+) bars/.exec(
+          stage.getAttribute('aria-label') ?? '',
+        )?.[1],
+      )
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 200,
+    })
+    await waitFor(() => expect(replayCount()).toBeLessThan(40))
+    vi.useFakeTimers()
+    const speed = screen.getByRole('combobox', { name: 'Replay speed' })
+    expect(speed).toHaveValue('1')
+    fireEvent.change(speed, { target: { value: '2' } })
+    const start = replayCount()
+    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(499)
+    })
+    expect(replayCount()).toBe(start)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(replayCount()).toBe(start + 1)
+
+    fireEvent.change(speed, { target: { value: '0.5' } })
+    const halfSpeedStart = replayCount()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1999)
+    })
+    expect(replayCount()).toBe(halfSpeedStart)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(replayCount()).toBe(halfSpeedStart + 1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause replay' }))
+    const paused = replayCount()
+    fireEvent.change(speed, { target: { value: '8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Step one bar' }))
+    expect(replayCount()).toBe(paused + 1)
+    expect(speed).toHaveValue('8')
+  })
+
+  it('adds Stochastic RSI, edits all lengths and restores them from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(40)} layoutStorage={storage} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Stochastic RSI, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Stochastic RSI values',
+    })
+    expect(values).toHaveTextContent('50.00')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Stochastic RSI' }),
+    )
+    const settings = screen.getByRole('dialog', {
+      name: 'Stochastic RSI settings',
+    })
+    const defaults = [
+      ['RSI length', 14],
+      ['Stochastic length', 14],
+      ['%K smoothing', 3],
+      ['%D smoothing', 3],
+    ] as const
+    for (const [name, value] of defaults)
+      expect(within(settings).getByRole('spinbutton', { name })).toHaveValue(
+        value,
+      )
+    const changed = [
+      ['RSI length', '2'],
+      ['Stochastic length', '2'],
+      ['%K smoothing', '1'],
+      ['%D smoothing', '1'],
+    ] as const
+    for (const [name, value] of changed)
+      fireEvent.change(within(settings).getByRole('spinbutton', { name }), {
+        target: { value },
+      })
+    fireEvent.keyDown(settings, { key: 'Escape' })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Stochastic RSI settings' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Stoch RSI layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'stochasticRsi',
+        inputs: { rsiLength: 2, stochLength: 2, kSmoothing: 1, dSmoothing: 1 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Stochastic RSI' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Stochastic RSI values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Stoch RSI layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Stochastic RSI values' })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Stochastic RSI' }),
+    )
+    const restored = screen.getByRole('dialog', {
+      name: 'Stochastic RSI settings',
+    })
+    for (const [name, value] of changed)
+      expect(within(restored).getByRole('spinbutton', { name })).toHaveValue(
+        Number(value),
+      )
+    fireEvent.keyDown(restored, { key: 'Escape' })
+  })
+
+  it('adds and restores Pivot Points Standard as a price overlay', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const source = [
+      ['2026-01-05T14:30:00Z', 10, 14, 8, 12],
+      ['2026-01-05T19:00:00Z', 12, 18, 5, 16],
+      ['2026-01-06T14:30:00Z', 14, 20, 12, 14],
+      ['2026-01-06T15:00:00Z', 14, 16, 13, 15],
+    ].map(([time, open, high, low, close]) => ({
+      time: Date.parse(String(time)),
+      open: Number(open),
+      high: Number(high),
+      low: Number(low),
+      close: Number(close),
+      volume: 1,
+    }))
+    await mountChart(
+      <TradingChart
+        data={source}
+        layoutStorage={storage}
+        defaultIndicators={[
+          {
+            instanceId: 'pivot-points',
+            definitionId: 'pivotPointsStandard',
+            inputs: {},
+          },
+        ]}
+      />,
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Pivot Points Standard values',
+    })
+    expect(values).toHaveTextContent('13.00')
+    expect(values).toHaveTextContent('34.00')
+    expect(screen.getByRole('img')).toHaveAccessibleName(/4 bars/)
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Pivot Points layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'pivotPointsStandard',
+        inputs: {},
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Pivot Points Standard' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Pivot Points Standard values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Pivot Points layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', {
+        name: 'Pivot Points Standard values',
+      }),
+    ).toHaveTextContent('13.00')
+  })
+
+  it('renders VWAP as a price overlay with the resolved exchange timezone context', async () => {
+    const calculation = vi.fn<IndicatorDefinition['calculate']>(
+      (source, _inputs, context) =>
+        source.map((bar) => ({
+          time: bar.time,
+          values: { probe: context?.timeZone === 'America/New_York' ? 1 : 0 },
+        })),
+    )
+    const timezoneProbe: IndicatorDefinition = {
+      id: 'timezoneProbe',
+      name: 'Timezone probe',
+      shortName: 'TZ',
+      pane: 'overlay',
+      inputs: [],
+      plots: [{ id: 'probe', name: 'Probe', type: 'line', color: '#123456' }],
+      calculate: calculation,
+    }
+    const { feed, getBars } = createLayoutDatafeed(async (ticker) => ({
+      ...layoutSymbolInfo(ticker),
+      timezone: 'America/New_York',
+      session: '0930-1600:23456',
+      extendedSession: '0400-2000:23456',
+    }))
+    getBars.mockResolvedValue({
+      bars: Array.from({ length: 20 }, (_, index) => ({
+        time: END - (19 - index) * 60_000,
+        open: 100 + index,
+        high: 101 + index,
+        low: 99 + index,
+        close: 100 + index,
+        volume: 10,
+      })),
+      noData: true,
+    })
+    const { main } = await mountChart(
+      <TradingChart
+        datafeed={feed}
+        defaultInterval="1m"
+        defaultIndicators={[
+          { instanceId: 'vwap', definitionId: 'vwap', inputs: {} },
+          {
+            instanceId: 'timezone-probe',
+            definitionId: 'timezoneProbe',
+            inputs: {},
+          },
+        ]}
+        indicatorDefinitions={[timezoneProbe]}
+      />,
+    )
+    const context = contexts.get(main)
+    await screen.findByRole('group', { name: 'VWAP values' })
+    await screen.findByRole('group', { name: 'Timezone probe values' })
+    expect(calculation).toHaveBeenCalledWith(
+      expect.any(Array),
+      {},
+      expect.objectContaining({
+        timeZone: 'America/New_York',
+        session: '0930-1600:23456',
+        sessionMode: 'regular',
+      }),
+    )
+    expect(context).toBeDefined()
+    expect(lastFrame(context).length).toBeGreaterThan(0)
+    await waitFor(() =>
+      expect(
+        lastFrame(context)
+          .filter((call) => call.op === 'stroke')
+          .map((call) => call.style.strokeStyle),
+      ).toContain('#ff9800'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Session' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Extended' }),
+    )
+    await waitFor(() =>
+      expect(calculation).toHaveBeenCalledWith(
+        expect.any(Array),
+        {},
+        expect.objectContaining({
+          timeZone: 'America/New_York',
+          session: '0400-2000:23456',
+          sessionMode: 'extended',
+        }),
+      ),
+    )
+  })
+
+  it('adds Awesome Oscillator and restores its fast/slow inputs from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const aoData = series(40).map((bar, index) => ({
+      ...bar,
+      open: 100 + index,
+      high: 102 + index,
+      low: 98 + index,
+      close: 100 + index,
+    }))
+    const { main, rerender } = await mountChart(
+      <TradingChart data={aoData} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Awesome Oscillator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Awesome Oscillator values',
+    })
+    expect(values).toHaveTextContent('AO')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Awesome Oscillator' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Fast length' })).toHaveValue(
+      5,
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Slow length' })).toHaveValue(
+      34,
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Fast length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Slow length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Awesome Oscillator settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Awesome Oscillator settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'fillRect' && call.style.fillStyle === '#26a69a',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...aoData,
+          {
+            time: END + HOUR,
+            open: 160,
+            high: 180,
+            low: 150,
+            close: 175,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'AO layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'awesomeOscillator',
+        inputs: { fast: 2, slow: 5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Awesome Oscillator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Awesome Oscillator values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout AO layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Awesome Oscillator values' })
+  })
+
+  it('adds Vortex Indicator and restores its period from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Vortex Indicator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Vortex Indicator values',
+    })
+    expect(values).toHaveTextContent('+VI')
+    expect(values).toHaveTextContent('−VI')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Vortex Indicator' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(14)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '3' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Vortex Indicator settings' }),
+      {
+        key: 'Escape',
+      },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Vortex Indicator settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#26a69a',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Vortex layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'vortex',
+        inputs: { period: 3 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Vortex Indicator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Vortex Indicator values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Vortex layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Vortex Indicator values' })
+  })
+
+  it("adds Kaufman's Adaptive Moving Average and restores its inputs from layout", async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: "Kaufman's Adaptive Moving Average, Overlay",
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: "Kaufman's Adaptive Moving Average values",
+    })
+    expect(values).toHaveTextContent('KAMA')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: "Settings for Kaufman's Adaptive Moving Average",
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'ER length' })).toHaveValue(
+      10,
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Fast length' })).toHaveValue(
+      2,
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Slow length' })).toHaveValue(
+      30,
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'ER length' }), {
+      target: { value: '3' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Fast length' }), {
+      target: { value: '1' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Slow length' }), {
+      target: { value: '4' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', {
+        name: "Kaufman's Adaptive Moving Average settings",
+      }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: "Kaufman's Adaptive Moving Average settings",
+        }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#00bcd4',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'KAMA layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'kaufmanAdaptiveMovingAverage',
+        inputs: { period: 3, fast: 1, slow: 4 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: "Remove Kaufman's Adaptive Moving Average",
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', {
+          name: "Kaufman's Adaptive Moving Average values",
+        }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout KAMA layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', {
+      name: "Kaufman's Adaptive Moving Average values",
+    })
+  })
+
+  it('adds Hull Moving Average and restores its overlay settings from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Hull Moving Average, Overlay',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Hull Moving Average values',
+    })
+    expect(values).toHaveTextContent('HMA')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Hull Moving Average' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(9)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '4' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Hull Moving Average settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Hull Moving Average settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#ab47bc',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'HMA layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'hullMovingAverage',
+        inputs: { period: 4 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Hull Moving Average' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Hull Moving Average values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout HMA layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Hull Moving Average values' })
+  })
+
+  it('adds Aroon Indicator, edits its length and restores its pane from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Aroon Indicator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Aroon Indicator values',
+    })
+    expect(values).toHaveTextContent('Aroon Up')
+    expect(values).toHaveTextContent('Aroon Down')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Aroon Indicator' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(25)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '3' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Aroon Indicator settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Aroon Indicator settings' }),
+      ).toBeNull(),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 1000000,
+            high: 1000000,
+            low: 1000000,
+            close: 1000000,
+            volume: 10,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Aroon layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'aroon', inputs: { period: 3 } }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Aroon Indicator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Aroon Indicator values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Aroon layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Aroon Indicator values' })
+  })
+
+  it('adds Donchian Channels as a price overlay and restores its length', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Donchian Channels, Overlay' }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Donchian Channels values',
+    })
+    expect(values).toHaveTextContent('Upper')
+    expect(values).toHaveTextContent('Midpoint')
+    expect(values).toHaveTextContent('Lower')
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#ff6d00',
+        ),
+      ).toBe(true),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Donchian Channels' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Donchian Channels settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Donchian Channels settings' }),
+      ).toBeNull(),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 130,
+            low: 95,
+            close: 120,
+            volume: 15,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Donchian layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'donchianChannels',
+        inputs: { period: 5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Donchian Channels' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Donchian Channels values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Donchian layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Donchian Channels values' }),
+    ).toBeInTheDocument()
+  })
+
+  it("adds Elder's Force Index, edits its length and restores from a saved layout", async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: "Elder's Force Index, Separate pane",
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: "Elder's Force Index values",
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: "Settings for Elder's Force Index" }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(13)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '3' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: "Elder's Force Index settings" }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: "Elder's Force Index settings" }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#26a69a',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 110,
+            low: 95,
+            close: 108,
+            volume: 25,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Force layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'elderForceIndex',
+        inputs: { period: 3 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: "Remove Elder's Force Index" }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: "Elder's Force Index values" }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Force layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: "Elder's Force Index values" })
+  })
+
+  it('adds TRIX and restores its EMA settings from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(45)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'TRIX, Separate pane' }),
+    )
+    const values = await screen.findByRole('group', { name: 'TRIX values' })
+    expect(values).toHaveTextContent('TRIX')
+    expect(values).toHaveTextContent('Signal')
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for TRIX' }))
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(18)
+    expect(
+      screen.getByRole('spinbutton', { name: 'Signal length' }),
+    ).toHaveValue(9)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Signal length' }),
+      {
+        target: { value: '2' },
+      },
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'TRIX settings' }), {
+      key: 'Escape',
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'TRIX settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(45),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'TRIX layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'trix',
+        inputs: { period: 2, signal: 2 },
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove TRIX' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'TRIX values' })).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout TRIX layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'TRIX values' })
+  })
+
+  it('adds Percentage Price Oscillator and restores its settings from layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Percentage Price Oscillator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Percentage Price Oscillator values',
+    })
+    expect(values).toHaveTextContent('PPO')
+    expect(values).toHaveTextContent('Signal')
+    expect(values).toHaveTextContent('Histogram')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Percentage Price Oscillator',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Fast length' })).toHaveValue(
+      12,
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Slow length' })).toHaveValue(
+      26,
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Signal length' }),
+    ).toHaveValue(9)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Fast length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Slow length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Signal length' }),
+      {
+        target: { value: '2' },
+      },
+    )
+    fireEvent.keyDown(
+      screen.getByRole('dialog', {
+        name: 'Percentage Price Oscillator settings',
+      }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Percentage Price Oscillator settings',
+        }),
+      ).toBeNull(),
+    )
+    await waitFor(() => {
+      const calls = lastFrame(context)
+      expect(
+        calls.some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#2962ff',
+        ),
+      ).toBe(true)
+      expect(
+        calls.some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#ff6d00',
+        ),
+      ).toBe(true)
+      expect(
+        calls.some(
+          (call) =>
+            call.op === 'fillRect' && call.style.fillStyle === '#26a69a',
+        ),
+      ).toBe(true)
+    })
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'PPO layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'ppo',
+        inputs: { fast: 2, slow: 5, signal: 2 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Remove Percentage Price Oscillator',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', {
+          name: 'Percentage Price Oscillator values',
+        }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout PPO layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', {
+      name: 'Percentage Price Oscillator values',
+    })
+  })
+
+  it('adds Chaikin Money Flow, configures period and restores from a saved layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Chaikin Money Flow, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Chaikin Money Flow values',
+    })
+    expect(values).toHaveTextContent('CMF')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Chaikin Money Flow' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Chaikin Money Flow settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chaikin Money Flow settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#26a69a',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 1000,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'CMF layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'chaikinMoneyFlow',
+        inputs: { period: 5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Chaikin Money Flow' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Chaikin Money Flow values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout CMF layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Chaikin Money Flow values' })
+  })
+
+  it('adds Chaikin Oscillator, configures lengths and restores from a saved layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Chaikin Oscillator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Chaikin Oscillator values',
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Chaikin Oscillator' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Fast length' })).toHaveValue(
+      3,
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Slow length' })).toHaveValue(
+      10,
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Fast length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Slow length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Chaikin Oscillator settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chaikin Oscillator settings' }),
+      ).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#ff6d00',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(40),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Chaikin layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'chaikinOscillator',
+        inputs: { fast: 2, slow: 5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Chaikin Oscillator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Chaikin Oscillator values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Chaikin layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await screen.findByRole('group', { name: 'Chaikin Oscillator values' })
+  })
+
+  it('adds the Accumulation/Distribution Line, updates its cumulative value and restores it from a saved layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Accumulation/Distribution Line, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Accumulation/Distribution Line values',
+    })
+    expect(values).toHaveTextContent('A/D')
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#26a69a',
+        ),
+      ).toBe(true),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 120,
+            volume: 20,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', {
+          name: 'Accumulation/Distribution Line values',
+        }).textContent,
+      ).not.toBe(before),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'ADL layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'accumulationDistribution',
+        inputs: {},
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Remove Accumulation/Distribution Line',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', {
+          name: 'Accumulation/Distribution Line values',
+        }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout ADL layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', {
+        name: 'Accumulation/Distribution Line values',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Williams %R, updates its period and restores it from a saved layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Williams %R, Separate pane' }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Williams %R values',
+    })
+    await waitFor(() => expect(values).toHaveTextContent(/[-−]\d+\.\d{2}/))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Williams %R' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(14)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Williams %R settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Williams %R settings' }),
+      ).toBeNull(),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 110,
+            volume: 5,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => expect(values.textContent).not.toBe(before))
+    expect(
+      lastFrame(context).some(
+        (call) => call.op === 'stroke' && call.style.strokeStyle === '#ab47bc',
+      ),
+    ).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Williams R layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'williamsR',
+        inputs: { period: 5 },
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Williams %R' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Williams %R values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Williams R layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Williams %R values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Keltner Channels as three price overlays and restores its inputs', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Keltner Channels, Overlay' }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Keltner Channels values',
+    })
+    expect(values).toHaveTextContent('Upper')
+    expect(values).toHaveTextContent('EMA')
+    expect(values).toHaveTextContent('Lower')
+    expect(values).toHaveTextContent('104.00')
+    expect(values).toHaveTextContent('100.00')
+    expect(values).toHaveTextContent('96.00')
+    await waitFor(() => {
+      const frame = lastFrame(context)
+      for (const color of ['#ff6d00', '#2962ff', '#ab47bc'])
+        expect(
+          frame.some(
+            (call) => call.op === 'stroke' && call.style.strokeStyle === color,
+          ),
+        ).toBe(true)
+    })
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Keltner Channels' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    expect(screen.getByRole('spinbutton', { name: 'ATR length' })).toHaveValue(
+      10,
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'ATR multiplier' }),
+    ).toHaveValue(2)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'ATR length' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'ATR multiplier' }),
+      {
+        target: { value: '1.5' },
+      },
+    )
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Keltner Channels settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Keltner Channels settings' }),
+      ).toBeNull(),
+    )
+    const before = values.textContent
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 108,
+            close: 110,
+            volume: 5,
+          },
+        ]}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Keltner Channels values' })
+          .textContent,
+      ).not.toBe(before),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Keltner layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'keltnerChannels',
+        inputs: { period: 5, atrPeriod: 2, multiplier: 1.5 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Keltner Channels' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Keltner Channels values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Keltner layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Keltner Channels values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Parabolic SAR as a price overlay and recalculates after a reversal', async () => {
+    const { main, rerender } = await mountChart(
+      <TradingChart data={series(30)} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Parabolic SAR, Overlay' }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Parabolic SAR values',
+    })
+    expect(values).toHaveTextContent('SAR')
+    expect(values).toHaveTextContent('99.00')
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' && call.style.strokeStyle === '#ab47bc',
+        ),
+      ).toBe(true),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Parabolic SAR' }),
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Acceleration step' }),
+    ).toHaveValue(0.02)
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Acceleration step' }),
+      { target: { value: '0.05' } },
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Maximum acceleration' }),
+      { target: { value: '0.25' } },
+    )
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Parabolic SAR settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Parabolic SAR settings' }),
+      ).toBeNull(),
+    )
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 102,
+            low: 90,
+            close: 91,
+            volume: 5,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Parabolic SAR values' }),
+      ).toHaveTextContent('101.00'),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Parabolic SAR' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Parabolic SAR values' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('saves and restores Parabolic SAR acceleration settings through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(30)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Parabolic SAR, Overlay' }),
+    )
+    await screen.findByRole('group', { name: 'Parabolic SAR values' })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Parabolic SAR' }),
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Acceleration step' }),
+      { target: { value: '0.04' } },
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Maximum acceleration' }),
+      { target: { value: '0.24' } },
+    )
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Parabolic SAR settings' }),
+      { key: 'Escape' },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'SAR layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'parabolicSar',
+        inputs: { step: 0.04, maximum: 0.24 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Parabolic SAR' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Parabolic SAR values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout SAR layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Parabolic SAR values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Money Flow Index (MFI) with a configurable period and recalculates after volume updates', async () => {
+    const { rerender } = await mountChart(<TradingChart data={series(30)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Money Flow Index, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Money Flow Index values',
+    })
+    expect(values).toHaveTextContent('MFI')
+    expect(values).toHaveTextContent('50.00')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Money Flow Index' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(14)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Money Flow Index settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Money Flow Index settings' }),
+      ).toBeNull(),
+    )
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 108,
+            close: 110,
+            volume: 5,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Money Flow Index values' }),
+      ).toHaveTextContent('100.00'),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Money Flow Index' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Money Flow Index values' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('saves and restores Money Flow Index period through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(30)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Money Flow Index, Separate pane',
+      }),
+    )
+    await screen.findByRole('group', { name: 'Money Flow Index values' })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Money Flow Index' }),
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '7' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Money Flow Index settings' }),
+      { key: 'Escape' },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'MFI layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'mfi', inputs: { period: 7 } }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Money Flow Index' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Money Flow Index values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout MFI layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Money Flow Index values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Rate of Change with configurable period, updates data and can be removed', async () => {
+    const { rerender } = await mountChart(<TradingChart data={series(30)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Rate of Change, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Rate of Change values',
+    })
+    expect(values).toHaveTextContent('ROC')
+    expect(values).toHaveTextContent('0.00')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Rate of Change' }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(12)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '6' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Rate of Change settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Rate of Change settings' }),
+      ).toBeNull(),
+    )
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 112,
+            low: 108,
+            close: 110,
+            volume: 5,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Rate of Change values' }),
+      ).toHaveTextContent('10.00'),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Rate of Change' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Rate of Change values' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('saves and restores Rate of Change period through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(30)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Rate of Change, Separate pane',
+      }),
+    )
+    await screen.findByRole('group', { name: 'Rate of Change values' })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Rate of Change' }),
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '6' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Rate of Change settings' }),
+      { key: 'Escape' },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'ROC layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'roc', inputs: { period: 6 } }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Rate of Change' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Rate of Change values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout ROC layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Rate of Change values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds CCI with configurable period, updates data and can be removed', async () => {
+    const { rerender } = await mountChart(<TradingChart data={series(30)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Commodity Channel Index, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Commodity Channel Index values',
+    })
+    expect(values).toHaveTextContent('CCI')
+    expect(values).toHaveTextContent('0.00')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Commodity Channel Index',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Length' })).toHaveValue(20)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '5' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Commodity Channel Index settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Commodity Channel Index settings',
+        }),
+      ).toBeNull(),
+    )
+    rerender(
+      <TradingChart
+        data={[
+          ...series(30),
+          {
+            time: END + HOUR,
+            open: 100,
+            high: 120,
+            low: 90,
+            close: 115,
+            volume: 5,
+          },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Commodity Channel Index values' }),
+      ).toHaveTextContent(/166\.6/),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Commodity Channel Index' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Commodity Channel Index values' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('saves and restores CCI period through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(30)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Commodity Channel Index, Separate pane',
+      }),
+    )
+    await screen.findByRole('group', { name: 'Commodity Channel Index values' })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Commodity Channel Index',
+      }),
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '8' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Commodity Channel Index settings' }),
+      { key: 'Escape' },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'CCI layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'cci', inputs: { period: 8 } }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Commodity Channel Index' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Commodity Channel Index values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout CCI layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', {
+        name: 'Commodity Channel Index values',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores Average True Range period through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(30)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Average True Range, Separate pane',
+      }),
+    )
+    await screen.findByRole('group', { name: 'Average True Range values' })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Settings for Average True Range' }),
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Length' }), {
+      target: { value: '7' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Average True Range settings' }),
+      { key: 'Escape' },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'ATR layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'atr',
+        inputs: { period: 7 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Average True Range' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Average True Range values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout ATR layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Average True Range values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores Stochastic inputs through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(40)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Stochastic Oscillator, Separate pane',
+      }),
+    )
+    await screen.findByRole('group', { name: 'Stochastic Oscillator values' })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Stochastic Oscillator',
+      }),
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Lookback' }), {
+      target: { value: '10' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: '%K smoothing' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: '%D smoothing' }), {
+      target: { value: '4' },
+    })
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Stochastic Oscillator settings' }),
+      { key: 'Escape' },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Stochastic layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({
+        definitionId: 'stochastic',
+        inputs: { lookback: 10, kSmoothing: 2, dSmoothing: 4 },
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Stochastic Oscillator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Stochastic Oscillator values' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Stochastic layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', {
+        name: 'Stochastic Oscillator values',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores a Volume indicator through chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    await mountChart(<TradingChart data={series(30)} layoutStorage={storage} />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Volume, Separate pane' }),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Volume values' }),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Volume layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).indicators).toEqual([
+      expect.objectContaining({ definitionId: 'volume' }),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Volume' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'Volume values' })).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Volume layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Volume values' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds and configures Stochastic Oscillator in a separate pane', async () => {
+    const { main } = await mountChart(<TradingChart data={series(60)} />)
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Stochastic Oscillator, Separate pane',
+      }),
+    )
+    const values = await screen.findByRole('group', {
+      name: 'Stochastic Oscillator values',
+    })
+    expect(values).toHaveTextContent('%K')
+    expect(values).toHaveTextContent('%D')
+    const stochasticLines = () =>
+      lastFrame(context).filter(
+        (call) =>
+          call.op === 'stroke' &&
+          ['#2962ff', '#ff6d00'].includes(String(call.style.strokeStyle)),
+      )
+    await waitFor(() =>
+      expect(stochasticLines().length).toBeGreaterThanOrEqual(2),
+    )
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Settings for Stochastic Oscillator',
+      }),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Lookback' })).toHaveValue(14)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Lookback' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: '%K smoothing' }), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByRole('spinbutton', { name: '%D smoothing' }), {
+      target: { value: '2' },
+    })
+    expect(screen.getByRole('spinbutton', { name: 'Lookback' })).toHaveValue(5)
+    expect(
+      screen.getByRole('spinbutton', { name: '%K smoothing' }),
+    ).toHaveValue(2)
+    expect(
+      screen.getByRole('spinbutton', { name: '%D smoothing' }),
+    ).toHaveValue(2)
+    fireEvent.keyDown(
+      screen.getByRole('dialog', { name: 'Stochastic Oscillator settings' }),
+      { key: 'Escape' },
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Stochastic Oscillator settings',
+        }),
+      ).toBeNull(),
+    )
+    expect(
+      screen.getByRole('group', { name: 'Stochastic Oscillator values' }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Stochastic Oscillator' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Stochastic Oscillator values' }),
+      ).toBeNull(),
     )
   })
 
@@ -1915,6 +8459,27 @@ describe('TradingChart chrome', () => {
       .map((call) => [call.args[0], call.args[2]])
     expect(new Set(multiPane.map((call) => call[1])).size).toBe(2)
     expect(singlePane.length).toBeGreaterThan(0)
+    const separators = screen.getAllByRole('separator')
+    expect(separators).toHaveLength(2)
+    expect(separators[0]).toHaveAttribute('aria-valuenow', '120')
+    const timeColumns = candleWicks(contexts.get(main))
+    fireEvent.pointerDown(separators[0]!, {
+      button: 0,
+      clientY: 100,
+    })
+    fireEvent.pointerMove(separators[0]!, { clientY: 116 })
+    fireEvent.pointerUp(separators[0]!, { button: 0, clientY: 116 })
+    await waitFor(() =>
+      expect(separators[0]).toHaveAttribute('aria-valuenow', '104'),
+    )
+    expect(candleWicks(contexts.get(main))).toEqual(timeColumns)
+    const lowerPaneBefore = Number(separators[1]!.getAttribute('aria-valuenow'))
+    separators[1]!.focus()
+    fireEvent.keyDown(separators[1]!, { key: 'ArrowUp' })
+    expect(separators[1]).toHaveAttribute(
+      'aria-valuenow',
+      String(lowerPaneBefore + 8),
+    )
     const plotTotalHeight = PLOT_HEIGHT - 28
     fireEvent.pointerMove(overlay, {
       clientX: 400,
@@ -1933,6 +8498,66 @@ describe('TradingChart chrome', () => {
           (call) => call.op === 'lineTo' && call.args[1] === plotTotalHeight,
         ),
     ).toBe(true)
+  })
+
+  it('does not render indicator-pane separators without separate panes', async () => {
+    await mountChart(<TradingChart data={series(30)} />)
+    expect(screen.queryAllByRole('separator')).toHaveLength(0)
+  })
+
+  it('saves and restores resized indicator pane proportions', async () => {
+    const records: ChartLayoutRecord[] = []
+    const { main } = await mountChart(
+      <TradingChart
+        data={series(80)}
+        layoutStorage={createLayoutStorage(records)}
+      />,
+    )
+    const add = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Indicators' }))
+      const dialog = screen.getByRole('dialog', { name: 'Indicators' })
+      fireEvent.click(await within(dialog).findByRole('button', { name }))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Indicators' })).toBeNull(),
+      )
+    }
+    await add('Relative Strength Index, Separate pane')
+    await add('MACD, Separate pane')
+    const separator = screen.getAllByRole('separator')[0]!
+    fireEvent.pointerDown(separator, { button: 0, clientY: 100 })
+    fireEvent.pointerMove(separator, { clientY: 116 })
+    fireEvent.pointerUp(separator, { button: 0, clientY: 116 })
+    await waitFor(() =>
+      expect(separator).toHaveAttribute('aria-valuenow', '104'),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Pane ratios' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(
+      parseLayoutState(records[0]!.content).indicatorPaneHeightRatios,
+    ).toHaveLength(2)
+
+    fireEvent.pointerDown(separator, { button: 0, clientY: 100 })
+    fireEvent.pointerMove(separator, { clientY: 140 })
+    fireEvent.pointerUp(separator, { button: 0, clientY: 140 })
+    await waitFor(() =>
+      expect(separator).toHaveAttribute('aria-valuenow', '64'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Pane ratios' }),
+    )
+    await waitFor(() =>
+      expect(separator).toHaveAttribute('aria-valuenow', '104'),
+    )
+    expect(candleWicks(contexts.get(main))).toHaveLength(80)
   })
 
   it('opens the object tree empty state without adding objects', async () => {
@@ -2036,7 +8661,7 @@ describe('TradingChart chrome', () => {
     ).toHaveTextContent('acme')
   })
 
-  it('enables the first drawing tools and keeps later tools unavailable', () => {
+  it('enables the implemented drawing tools and keeps later tools unavailable', () => {
     render(<TradingChart />)
     const group = screen.getByRole('group', { name: 'Drawing tools' })
     const buttons = within(group).getAllByRole('button')
@@ -2044,6 +8669,9 @@ describe('TradingChart chrome', () => {
       'Cursor',
       'Trend line',
       'Fibonacci retracement',
+      'Fibonacci Fan',
+      'Fibonacci Time Zones',
+      'Trend-Based Fib Extension',
       'Patterns',
       'Prediction and measurement tools',
       'Geometric shapes',
@@ -2058,19 +8686,418 @@ describe('TradingChart chrome', () => {
       'Remove all drawing tools',
       'Object tree',
     ])
-    for (const index of [3, 4, 14]) {
+    for (const index of [17]) {
       expect(buttons[index]).toHaveAttribute('aria-disabled', 'true')
       expect(buttons[index]).toHaveAttribute('tabindex', '-1')
     }
     expect(buttons[0]).toHaveAttribute('aria-pressed', 'true')
     expect(buttons[1]).not.toHaveAttribute('aria-disabled')
     expect(buttons[2]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[3]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[4]).not.toHaveAttribute('aria-disabled')
     expect(buttons[5]).not.toHaveAttribute('aria-disabled')
     expect(buttons[6]).not.toHaveAttribute('aria-disabled')
     expect(buttons[7]).not.toHaveAttribute('aria-disabled')
     expect(buttons[8]).not.toHaveAttribute('aria-disabled')
     expect(buttons[9]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[10]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[11]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[12]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[13]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[14]).not.toHaveAttribute('aria-disabled')
     expect(buttons[15]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[16]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[18]).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('creates a persistent Price range and ignores degenerate drags', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candlesBefore = candleWicks(context)
+    const rangeRect = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            Number(call.args[0]) > 0 &&
+            Number(call.args[2]) > 8 &&
+            Number(call.args[3]) > 8,
+        )
+        .at(-1)?.args
+    await choosePriceRange()
+    dragPlot(overlay, [140, 125], [440, 350])
+
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            call.args[0].includes('bars ·'),
+        ),
+      ).toBe(true),
+    )
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(candleWicks(context)).toEqual(candlesBefore)
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const beforeMove = rangeRect()
+    expect(beforeMove).toBeDefined()
+    dragPlot(
+      overlay,
+      [
+        Number(beforeMove![0]) + Number(beforeMove![2]) / 2,
+        Number(beforeMove![1]) + Number(beforeMove![3]) / 2,
+      ],
+      [
+        Number(beforeMove![0]) + Number(beforeMove![2]) / 2 + 32,
+        Number(beforeMove![1]) + Number(beforeMove![3]) / 2 + 20,
+      ],
+    )
+    await waitFor(() => expect(rangeRect()).not.toEqual(beforeMove))
+
+    await choosePriceRange()
+    dragPlot(overlay, [220, 220], [225, 226])
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findAllByRole('treeitem')).toHaveLength(1)
+    expect(
+      screen.getByRole('treeitem', { name: /Price range 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('replaces the prior Price range and restores it with Undo/Redo', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const rangeLabels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' && String(call.args[0]).includes('bars ·'),
+        )
+        .map((call) => String(call.args[0]))
+    const rangeGeometry = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            Number(call.args[0]) > 0 &&
+            Number(call.args[2]) > 8 &&
+            Number(call.args[3]) > 8,
+        )
+        .at(-1)?.args
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Stay in drawing mode' }),
+    )
+    await choosePriceRange()
+    dragPlot(overlay, [150, 120], [390, 300])
+    await waitFor(() => expect(rangeLabels()).toHaveLength(1))
+    const firstGeometry = rangeGeometry()
+    dragPlot(overlay, [180, 340], [550, 140])
+    await waitFor(() => expect(rangeGeometry()).not.toEqual(firstGeometry))
+    const secondGeometry = rangeGeometry()
+    expect(
+      screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    const redo = screen.getByRole('button', { name: 'Redo' })
+    fireEvent.click(undo)
+    await waitFor(() => expect(rangeGeometry()).toEqual(firstGeometry))
+    fireEvent.click(redo)
+    await waitFor(() => expect(rangeGeometry()).toEqual(secondGeometry))
+  })
+
+  it('creates an absolute Date and Price Range and updates its bounds on edit', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            call.args[0].includes(' UTC') &&
+            call.args[0].includes(' bars · '),
+        )
+        .map((call) => call.args[0])
+
+    await chooseDatePriceRangeTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 160, clientY: 130 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 160, clientY: 130 })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    expect(labels()).toHaveLength(0)
+    dragPlot(overlay, [160, 130], [450, 340])
+    await waitFor(() => expect(labels()).toHaveLength(1))
+    const initialLabel = labels()[0]
+    expect(initialLabel).toContain('UTC')
+    expect(initialLabel).toContain('bars · ')
+    expect(initialLabel).toContain('Δ ')
+    expect(candleWicks(context)).toEqual(candles)
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Date and Price Range 1/i }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    dragPlot(overlay, [300, 240], [330, 270])
+    await waitFor(() => expect(labels()[0]).not.toBe(initialLabel))
+    const edited = labels()[0]
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()[0]).toBe(initialLabel))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(labels()[0]).toBe(edited))
+  })
+
+  it('creates and reanchors Anchored VWAP without changing the view', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            call.args[0].startsWith('AVWAP '),
+        )
+        .map((call) => call.args[0])
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === '#9598a1',
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+
+    await chooseAnchoredVwapTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 300, clientY: 260 })
+    await waitFor(() => expect(labels()).toHaveLength(1))
+    expect(labels()[0]).toMatch(/^AVWAP /)
+    expect(candleWicks(context)).toEqual(candles)
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await waitFor(() => expect(handles()).toHaveLength(1))
+
+    const originalHandle = handles()[0]!
+    dragPlot(
+      overlay,
+      [originalHandle[0], originalHandle[1]],
+      [originalHandle[0] + 18, originalHandle[1] + 22],
+    )
+    await waitFor(() => expect(handles()[0]).not.toEqual(originalHandle))
+    const editedHandle = handles()[0]
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()[0]).toEqual(originalHandle))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()[0]).toEqual(editedHandle))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Anchored VWAP 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('clears Anchored VWAP history when the symbol changes', async () => {
+    const { overlay, rerender } = await mountChart(
+      <TradingChart symbol="DEMO" data={series(30)} />,
+    )
+    await chooseAnchoredVwapTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 240, clientY: 220 })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+        'aria-disabled',
+      ),
+    )
+    rerender(<TradingChart symbol="ACME" data={series(30)} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      )
+      expect(screen.getByRole('button', { name: 'Redo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.getByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+  })
+
+  it('creates Long and Short Positions with valid stop direction and repeated placement', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candlePositions = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillRect' &&
+            (call.style.fillStyle === '#089981' ||
+              call.style.fillStyle === '#f23645') &&
+            Number(call.args[2]) === 1 &&
+            (call.args[0] as number) < PLOT_WIDTH - AXIS_WIDTH,
+        )
+        .map((call) => call.args[0] as number)
+    const candles = candlePositions()
+    const stay = screen.getByRole('button', { name: 'Stay in drawing mode' })
+    fireEvent.click(stay)
+
+    await choosePositionTool('Long position')
+    dragPlot(overlay, [160, 150], [390, 340])
+    expect(
+      screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    dragPlot(overlay, [210, 180], [480, 355])
+
+    await choosePositionTool('Short position')
+    dragPlot(overlay, [200, 340], [540, 160])
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'fillText' &&
+            String(call.args[0]).startsWith('Short ·'),
+        ),
+      ).toBe(true),
+    )
+    const invalidShortBefore = lastFrame(context).filter(
+      (call) =>
+        call.op === 'fillText' && String(call.args[0]).startsWith('Short ·'),
+    ).length
+    dragPlot(overlay, [210, 150], [500, 350])
+    await waitFor(() =>
+      expect(
+        lastFrame(context).filter(
+          (call) =>
+            call.op === 'fillText' &&
+            String(call.args[0]).startsWith('Short ·'),
+        ),
+      ).toHaveLength(invalidShortBefore),
+    )
+
+    await waitFor(() => {
+      const calls = lastFrame(context)
+      expect(
+        calls.some(
+          (call) =>
+            call.op === 'fillText' && String(call.args[0]).startsWith('Long ·'),
+        ),
+      ).toBe(true)
+      expect(
+        calls.some(
+          (call) =>
+            call.op === 'fillText' &&
+            String(call.args[0]).startsWith('Short ·'),
+        ),
+      ).toBe(true)
+    })
+    expect(
+      lastFrame(context).filter(
+        (call) =>
+          call.op === 'fillText' && String(call.args[0]).startsWith('Short ·'),
+      ),
+    ).toHaveLength(invalidShortBefore)
+    expect(candlePositions()).toEqual(candles)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cursor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findAllByRole('treeitem')).toHaveLength(3)
+    expect(
+      await screen.findByRole('treeitem', { name: /Long position 1/i }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Long position 2/i }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Short position 3/i }),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Long position 1' }))
+    const longLabel = () =>
+      lastFrame(context).find(
+        (call) =>
+          call.op === 'fillText' && String(call.args[0]).startsWith('Long ·'),
+      )?.args[0]
+    const originalLabel = longLabel()
+    expect(originalLabel).toBeDefined()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    dragPlot(overlay, [390, 340], [390, 310])
+    await waitFor(() => expect(longLabel()).not.toBe(originalLabel))
+    const editedLabel = longLabel()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(longLabel()).toBe(originalLabel))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(longLabel()).toBe(editedLabel))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findAllByRole('treeitem')).toHaveLength(3)
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    const redo = screen.getByRole('button', { name: 'Redo' })
+    fireEvent.click(undo)
+    await waitFor(() =>
+      expect(redo).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(undo)
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    await waitFor(() => expect(screen.getAllByRole('treeitem')).toHaveLength(2))
+    expect(
+      screen.queryByRole('treeitem', { name: /Short position 3/i }),
+    ).toBeNull()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(redo)
+    await waitFor(() =>
+      expect(undo).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(redo)
+    await waitFor(() =>
+      expect(undo).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findAllByRole('treeitem')).toHaveLength(3)
   })
 
   it('places icon markers without changing the view and repeats in stay mode', async () => {
@@ -2532,6 +9559,928 @@ describe('TradingChart chrome', () => {
     })
   })
 
+  it('creates a one-click Vertical line that stays time-anchored and editable', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const handleCenter = () => {
+      const handle = lastFrame(context).find(
+        (call) =>
+          call.op === 'rect' &&
+          call.args[2] === 6 &&
+          call.args[3] === 6 &&
+          call.style.strokeStyle === '#9598a1',
+      )
+      return handle
+        ? {
+            x: Number(handle.args[0]) + 3,
+            y: Number(handle.args[1]) + 3,
+          }
+        : null
+    }
+    await chooseLineTool('Vertical line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 280, clientY: 180 })
+    await waitFor(() => expect(handleCenter()).not.toBeNull())
+    expect(candleWicks(context)).toEqual(candles)
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const initialHandle = handleCenter()!
+    fireEvent.click(screen.getByRole('button', { name: 'Log scale' }))
+    await waitFor(() =>
+      expect(handleCenter()?.x).toBeCloseTo(initialHandle.x, 0),
+    )
+
+    dragPlot(
+      overlay,
+      [initialHandle.x, initialHandle.y],
+      [initialHandle.x + 36, initialHandle.y],
+    )
+    await waitFor(() => expect(handleCenter()?.x).not.toBe(initialHandle.x))
+    const movedX = handleCenter()!.x
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handleCenter()?.x).toBe(initialHandle.x))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handleCenter()?.x).toBe(movedX))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Vertical line 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates a one-click Cross line and keeps both arms on its shared anchor', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const anchorHandle = () => {
+      const handle = lastFrame(context).find(
+        (call) =>
+          call.op === 'rect' &&
+          call.args[2] === 6 &&
+          call.args[3] === 6 &&
+          call.style.strokeStyle === '#9598a1',
+      )
+      return handle
+        ? {
+            x: Number(handle.args[0]) + 3,
+            y: Number(handle.args[1]) + 3,
+          }
+        : null
+    }
+    await chooseLineTool('Cross line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 280, clientY: 180 })
+    await waitFor(() => expect(anchorHandle()).not.toBeNull())
+    expect(candleWicks(context)).toEqual(candles)
+    const initial = anchorHandle()!
+
+    dragPlot(overlay, [initial.x, initial.y], [initial.x + 36, initial.y + 22])
+    await waitFor(() => expect(anchorHandle()).not.toEqual(initial))
+    const moved = anchorHandle()!
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(anchorHandle()).toEqual(initial))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(anchorHandle()).toEqual(moved))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Cross line 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates a Horizontal Ray from its anchor and edits the single handle', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const handle = () => {
+      const call = lastFrame(context).find(
+        (item) =>
+          item.op === 'rect' &&
+          item.args[2] === 6 &&
+          item.args[3] === 6 &&
+          item.style.strokeStyle === '#9598a1',
+      )
+      return call ? [Number(call.args[0]) + 3, Number(call.args[1]) + 3] : null
+    }
+
+    await chooseLineTool('Horizontal Ray')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 280, clientY: 180 })
+    await waitFor(() => expect(handle()).not.toBeNull())
+    expect(candleWicks(context)).toEqual(candles)
+    const original = handle()!
+
+    dragPlot(
+      overlay,
+      [original[0], original[1]],
+      [original[0] + 32, original[1] + 18],
+    )
+    await waitFor(() => expect(handle()).not.toEqual(original))
+    const moved = handle()!
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handle()).toEqual(original))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handle()).toEqual(moved))
+    fireEvent.keyDown(screen.getByRole('img', { name: /chart with 40 bars/ }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Horizontal Ray 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('clears Horizontal Ray drawings when the symbol changes', async () => {
+    const { overlay, rerender } = await mountChart(
+      <TradingChart symbol="DEMO" data={series(30)} />,
+    )
+    await chooseLineTool('Horizontal Ray')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 260, clientY: 200 })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+        'aria-disabled',
+      ),
+    )
+    rerender(<TradingChart symbol="ACME" data={series(30)} />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.getByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+  })
+
+  it('extends a two-anchor line in both directions and edits its anchors', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === '#9598a1',
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+    await chooseLineTool('Extended line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 200, clientY: 150 })
+    fireEvent.pointerMove(overlay, { clientX: 350, clientY: 250 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 350, clientY: 250 })
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    expect(candleWicks(context)).toEqual(candles)
+
+    const firstAnchors = handles()
+    const lineMidpoint = [
+      (firstAnchors[0]![0] + firstAnchors[1]![0]) / 2,
+      (firstAnchors[0]![1] + firstAnchors[1]![1]) / 2,
+    ] as const
+    dragPlot(overlay, lineMidpoint, [
+      lineMidpoint[0] + 30,
+      lineMidpoint[1] + 18,
+    ])
+    await waitFor(() => expect(handles()).not.toEqual(firstAnchors))
+    const movedAnchors = handles()
+    dragPlot(
+      overlay,
+      [movedAnchors[0]![0], movedAnchors[0]![1]],
+      [movedAnchors[0]![0] + 18, movedAnchors[0]![1] - 10],
+    )
+    await waitFor(() => expect(handles()[0]).not.toEqual(movedAnchors[0]))
+    expect(handles()[1]).toEqual(movedAnchors[1])
+    const editedAnchors = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(movedAnchors))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(editedAnchors))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Extended line 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates and edits an Extended line through both plot edges', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === '#9598a1',
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+
+    await chooseLineTool('Extended line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 200, clientY: 150 })
+    fireEvent.pointerMove(overlay, { clientX: 350, clientY: 250 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 350, clientY: 250 })
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    expect(candleWicks(context)).toEqual(candles)
+
+    const original = handles()
+    const midpoint = [
+      (original[0]![0] + original[1]![0]) / 2,
+      (original[0]![1] + original[1]![1]) / 2,
+    ] as const
+    dragPlot(overlay, midpoint, [midpoint[0] + 25, midpoint[1] + 15])
+    await waitFor(() => expect(handles()).not.toEqual(original))
+    const moved = handles()
+    dragPlot(
+      overlay,
+      [moved[0]![0], moved[0]![1]],
+      [moved[0]![0] + 18, moved[0]![1] - 10],
+    )
+    await waitFor(() => expect(handles()[0]).not.toEqual(moved[0]))
+    expect(handles()[1]).toEqual(moved[1])
+    const edited = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(moved))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(edited))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Extended line 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates a Triangle pattern with three clicks and restores it with history', async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(40)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Triangle pattern' }),
+    )
+    for (const [clientX, clientY] of [
+      [160, 180],
+      [430, 280],
+      [350, 380],
+    ]) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+    }
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    const treeitem = await screen.findByRole('treeitem', {
+      name: 'Triangle pattern 1',
+    })
+    expect(treeitem).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Triangle pattern 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates a five-anchor Head and Shoulders pattern on the fifth click', async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(40)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Head and Shoulders',
+      }),
+    )
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    expect(undo).toHaveAttribute('aria-disabled', 'true')
+    const pivots = [
+      [160, 240],
+      [270, 320],
+      [360, 160],
+      [450, 320],
+      [560, 240],
+    ]
+    for (const [index, [clientX, clientY]] of pivots.entries()) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+      if (index < 4) expect(undo).toHaveAttribute('aria-disabled', 'true')
+    }
+    await waitFor(() =>
+      expect(undo).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Head and Shoulders pattern 1',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates, edits and layout-restores a Double Top/Bottom pattern', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const labelPosition = () => {
+      const label = lastFrame(context).find(
+        (call) => call.op === 'fillText' && call.args[0] === 'Double Top',
+      )
+      return label ? [label.args[1], label.args[2]] : null
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Double Top/Bottom pattern',
+      }),
+    )
+    const pivots = [
+      [160, 180],
+      [360, 340],
+      [560, 185],
+    ]
+    for (const [clientX, clientY] of pivots) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+    }
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    await waitFor(() => expect(labelPosition()).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Double Top/Bottom pattern 1',
+      }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Double Top layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings
+    expect(saved).toEqual([
+      expect.objectContaining({
+        type: 'doubleTopBottomPattern',
+        anchors: expect.any(Array),
+      }),
+    ])
+    expect(saved[0]!.anchors).toHaveLength(3)
+    const originalLabel = labelPosition()
+
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      clientX: pivots[1]![0],
+      clientY: pivots[1]![1],
+    })
+    fireEvent.pointerMove(overlay, { clientX: 380, clientY: 310 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 380, clientY: 310 })
+    await waitFor(() => expect(labelPosition()).not.toEqual(originalLabel))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labelPosition()).toEqual(originalLabel))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(labelPosition()).not.toEqual(originalLabel))
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Double Top layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Double Top/Bottom pattern 1',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('rejects an invalid Double Top/Bottom pattern without history', async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(40)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Double Top/Bottom pattern',
+      }),
+    )
+    for (const [clientX, clientY] of [
+      [160, 180],
+      [360, 340],
+      [560, 410],
+    ]) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+    }
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Patterns' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.queryByRole('treeitem')).toBeNull()
+  })
+
+  it('creates, edits and layout-restores a six-point Elliott Impulse Wave', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            ['0', '1', '2', '3', '4', '5'].includes(String(call.args[0])),
+        )
+        .map((call) => [call.args[0], call.args[1], call.args[2]])
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Elliott Impulse Wave',
+      }),
+    )
+    const pivots = [
+      [160, 260],
+      [230, 200],
+      [300, 300],
+      [370, 150],
+      [440, 240],
+      [510, 120],
+    ]
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    for (const [index, [clientX, clientY]] of pivots.entries()) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+      if (index < 5) expect(undo).toHaveAttribute('aria-disabled', 'true')
+    }
+    await nextFrame(main)
+    await waitFor(() =>
+      expect(undo).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await waitFor(() => expect(labels()).toHaveLength(6))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Elliott Impulse Wave 1',
+      }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Elliott Wave layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const savedDrawings = parseLayoutState(records[0]!.content).drawings
+    expect(savedDrawings).toEqual([
+      expect.objectContaining({
+        type: 'elliottImpulseWave',
+        anchors: expect.any(Array),
+      }),
+    ])
+    expect(savedDrawings[0]!.anchors).toHaveLength(6)
+    const originalLabels = labels()
+
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      clientX: pivots[0]![0],
+      clientY: pivots[0]![1],
+    })
+    fireEvent.pointerMove(overlay, { clientX: 180, clientY: 280 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 180, clientY: 280 })
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).not.toEqual(originalLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).toEqual(originalLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).not.toEqual(originalLabels))
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Elliott Wave layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).toEqual(originalLabels))
+  })
+
+  it('rejects an Elliott Impulse Wave whose pivot times are out of order', async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(80)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Elliott Impulse Wave',
+      }),
+    )
+    const pivots = [
+      [160, 260],
+      [230, 200],
+      [300, 300],
+      [370, 150],
+      [440, 240],
+      [400, 120],
+    ]
+    for (const [clientX, clientY] of pivots) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+    }
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Patterns' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.queryByRole('treeitem')).toBeNull()
+  })
+
+  it('creates, edits and layout-restores an Elliott Correction Wave', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            ['0', 'A', 'B', 'C'].includes(String(call.args[0])) &&
+            call.style.fillStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [call.args[0], call.args[1], call.args[2]])
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Elliott Correction Wave',
+      }),
+    )
+    const pivots = [
+      [160, 260],
+      [270, 200],
+      [380, 300],
+      [500, 180],
+    ]
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    for (const [index, [clientX, clientY]] of pivots.entries()) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+      if (index < 3) expect(undo).toHaveAttribute('aria-disabled', 'true')
+    }
+    await nextFrame(main)
+    await waitFor(() =>
+      expect(undo).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await waitFor(() =>
+      expect(labels().map(([label]) => label)).toEqual(['0', 'A', 'B', 'C']),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Elliott Correction Wave 1',
+      }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Elliott Correction layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings
+    expect(saved).toEqual([
+      expect.objectContaining({
+        type: 'elliottCorrectionWave',
+        anchors: expect.any(Array),
+      }),
+    ])
+    expect(saved[0]!.anchors).toHaveLength(4)
+    const originalLabels = labels()
+
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      clientX: pivots[0]![0],
+      clientY: pivots[0]![1],
+    })
+    fireEvent.pointerMove(overlay, { clientX: 180, clientY: 280 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 180, clientY: 280 })
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).not.toEqual(originalLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).toEqual(originalLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).not.toEqual(originalLabels))
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Elliott Correction layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await nextFrame(main)
+    await waitFor(() => expect(labels()).toEqual(originalLabels))
+  })
+
+  it('rejects Elliott Correction Wave anchors out of time order', async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(80)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Elliott Correction Wave',
+      }),
+    )
+    for (const [clientX, clientY] of [
+      [160, 260],
+      [270, 200],
+      [380, 300],
+      [340, 180],
+    ]) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+    }
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Patterns' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.queryByRole('treeitem')).toBeNull()
+  })
+
+  it('cancels an incomplete Head and Shoulders pattern with Escape', async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(40)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Head and Shoulders',
+      }),
+    )
+    for (const [clientX, clientY] of [
+      [160, 240],
+      [270, 320],
+      [360, 160],
+      [450, 320],
+    ]) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+    }
+    const stage = screen.getByRole('img', { name: /chart with 40 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.getByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+  })
+
+  it('creates a Parallel Channel with three clicks and edits its width anchor', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === '#9598a1',
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+
+    await chooseParallelChannelTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 160, clientY: 180 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 160, clientY: 180 })
+    fireEvent.pointerMove(overlay, { clientX: 430, clientY: 280 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 430, clientY: 280 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 430, clientY: 280 })
+    const stage = screen.getByRole('img', { name: /chart with 40 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.getByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    await chooseParallelChannelTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 160, clientY: 180 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 160, clientY: 180 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 430, clientY: 280 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 430, clientY: 280 })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.pointerMove(overlay, { clientX: 350, clientY: 380 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 350, clientY: 380 })
+    await waitFor(() => expect(handles()).toHaveLength(3))
+    expect(candleWicks(context)).toEqual(candles)
+
+    const beforeBodyMove = handles()
+    dragPlot(overlay, [315, 280], [330, 292])
+    await waitFor(() => expect(handles()).not.toEqual(beforeBodyMove))
+
+    const original = handles()
+    dragPlot(
+      overlay,
+      [original[2]![0], original[2]![1]],
+      [original[2]![0] + 28, original[2]![1] - 16],
+    )
+    await waitFor(() => expect(handles()[2]).not.toEqual(original[2]))
+    const edited = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(original))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(edited))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Parallel channel 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it("creates Andrews' Pitchfork with three anchors", async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(40)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: "Andrews' Pitchfork",
+      }),
+    )
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    const anchors = [
+      [160, 280],
+      [360, 190],
+      [360, 370],
+    ]
+    for (const [index, [clientX, clientY]] of anchors.entries()) {
+      fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+      if (index < 2) expect(undo).toHaveAttribute('aria-disabled', 'true')
+    }
+    await waitFor(() =>
+      expect(undo).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('button', { name: "Andrews' Pitchfork 1" }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates, moves and edits an Ellipse with preview and history', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const ellipsePaths = () =>
+      lastFrame(context)
+        .filter((call) => call.op === 'ellipse')
+        .map((call) => call.args.slice(0, 5))
+
+    await chooseEllipseTool()
+    dragPlot(overlay, [180, 180], [180, 180])
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    expect(ellipsePaths()).toHaveLength(0)
+
+    dragPlot(overlay, [170, 130], [430, 340])
+    await waitFor(() => expect(ellipsePaths()).toHaveLength(1))
+    expect(candleWicks(context)).toEqual(candles)
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Ellipse 1/i }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    const beforeMove = ellipsePaths()[0]!
+    dragPlot(
+      overlay,
+      [Number(beforeMove[0]), Number(beforeMove[1])],
+      [Number(beforeMove[0]) + 25, Number(beforeMove[1]) + 20],
+    )
+    await waitFor(() => expect(ellipsePaths()[0]).not.toEqual(beforeMove))
+    const beforeEdit = ellipsePaths()[0]!
+    const firstCorner: readonly [number, number] = [
+      Number(beforeEdit[0]) - Number(beforeEdit[2]),
+      Number(beforeEdit[1]) - Number(beforeEdit[3]),
+    ]
+    dragPlot(overlay, firstCorner, [firstCorner[0] + 18, firstCorner[1] - 12])
+    await waitFor(() => expect(ellipsePaths()[0]).not.toEqual(beforeEdit))
+    const afterEdit = ellipsePaths()[0]
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(ellipsePaths()[0]).toEqual(beforeEdit))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(ellipsePaths()[0]).toEqual(afterEdit))
+  })
+
   it('creates a dragged rectangle and reflects global lock and hide state in the tree', async () => {
     const { overlay } = await mountChart(<TradingChart />)
     fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
@@ -2593,6 +10542,58 @@ describe('TradingChart chrome', () => {
     expect(await screen.findByRole('tree')).toHaveTextContent(
       'No drawing objects yet.',
     )
+  })
+
+  it('clears pending rectangle placement and keeps clear-all undoable', async () => {
+    const { overlay } = await mountChart(<TradingChart />)
+    fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Horizontal line' }),
+    )
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 220, clientY: 110 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 220, clientY: 110 })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Remove all drawing tools' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Hide all drawing tools' }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Rectangle' }),
+    )
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 240, clientY: 130 })
+    fireEvent.pointerMove(overlay, { clientX: 340, clientY: 220 })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 340, clientY: 220 })
+    expect(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    ).toHaveAttribute('aria-description', 'No drawing objects are available.')
+    expect(
+      screen.getByRole('button', { name: 'Hide all drawing tools' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Horizontal line/ }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('treeitem', { name: /Rectangle/ })).toBeNull()
   })
 
   it('cancels an uncommitted line preview with Escape', async () => {
@@ -2675,6 +10676,327 @@ describe('TradingChart chrome', () => {
         'aria-disabled',
       ),
     )
+  })
+
+  it('previews, edits and restores a Fibonacci Fan drawing', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            String(call.args[0]).includes('% '),
+        )
+        .map((call) => call.args[0])
+    const origin = { clientX: 220, clientY: 110 }
+    const endpoint = { clientX: 320, clientY: 150 }
+    const placeOrigin = () => {
+      fireEvent.pointerDown(overlay, { ...origin, button: 0 })
+      fireEvent.pointerUp(overlay, { ...origin, button: 0 })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Fan' }))
+    placeOrigin()
+    fireEvent.pointerMove(overlay, endpoint)
+    await waitFor(() => expect(labels()).toHaveLength(3))
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(labels()).toHaveLength(0))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Fan' }))
+    placeOrigin()
+    fireEvent.pointerMove(overlay, endpoint)
+    fireEvent.pointerDown(overlay, { ...endpoint, button: 0 })
+    fireEvent.pointerUp(overlay, { ...endpoint, button: 0 })
+    await waitFor(() => expect(labels()).toHaveLength(3))
+    const originalLabels = labels()
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Fan layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'fibonacciFan',
+        anchors: expect.any(Array),
+      }),
+    ])
+
+    fireEvent.pointerDown(overlay, { ...endpoint, button: 0 })
+    fireEvent.pointerMove(overlay, { clientX: 350, clientY: 180 })
+    fireEvent.pointerUp(overlay, { clientX: 350, clientY: 180, button: 0 })
+    await waitFor(() => expect(labels()).not.toEqual(originalLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()).toEqual(originalLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(labels()).not.toEqual(originalLabels))
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Fan layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Fibonacci Fan 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates and layout-restores a Fibonacci Time Zones drawing', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const zoneLabels = new Set([
+      '0',
+      '1',
+      '2',
+      '3',
+      '5',
+      '8',
+      '13',
+      '21',
+      '34',
+      '55',
+      '89',
+    ])
+    const zoneXs = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' && zoneLabels.has(String(call.args[0])),
+        )
+        .map((call) => call.args[1])
+    const origin = { clientX: 220, clientY: 110 }
+    const endpoint = { clientX: 320, clientY: 150 }
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fibonacci Time Zones' }),
+    )
+    fireEvent.pointerDown(overlay, { ...origin, button: 0 })
+    fireEvent.pointerUp(overlay, { ...origin, button: 0 })
+    fireEvent.pointerMove(overlay, endpoint)
+    await nextFrame(main)
+    await waitFor(() => expect(zoneXs().length).toBeGreaterThan(1))
+    fireEvent.keyDown(screen.getByRole('img', { name: /chart with 80 bars/ }), {
+      key: 'Escape',
+    })
+    await nextFrame(main)
+    await waitFor(() => expect(zoneXs()).toHaveLength(0))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fibonacci Time Zones' }),
+    )
+    fireEvent.pointerDown(overlay, { ...origin, button: 0 })
+    fireEvent.pointerUp(overlay, { ...origin, button: 0 })
+    fireEvent.pointerMove(overlay, endpoint)
+    fireEvent.pointerDown(overlay, { ...endpoint, button: 0 })
+    fireEvent.pointerUp(overlay, { ...endpoint, button: 0 })
+    await nextFrame(main)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    const originalZones = zoneXs()
+    expect(originalZones.length).toBeGreaterThan(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Fibonacci Time Zones 1',
+      }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Time Zones layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const savedDrawings = parseLayoutState(records[0]!.content).drawings
+    expect(savedDrawings).toEqual([
+      expect.objectContaining({
+        type: 'fibonacciTimeZones',
+        anchors: expect.any(Array),
+      }),
+    ])
+    expect(savedDrawings[0]!.anchors).toHaveLength(2)
+
+    fireEvent.pointerDown(overlay, { ...endpoint, button: 0 })
+    fireEvent.pointerMove(overlay, { clientX: 350, clientY: 180 })
+    fireEvent.pointerUp(overlay, { clientX: 350, clientY: 180, button: 0 })
+    await nextFrame(main)
+    await waitFor(() => expect(zoneXs()).not.toEqual(originalZones))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await nextFrame(main)
+    await waitFor(() => expect(zoneXs()).toEqual(originalZones))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await nextFrame(main)
+    await waitFor(() => expect(zoneXs()).not.toEqual(originalZones))
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Time Zones layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await nextFrame(main)
+    await waitFor(() => expect(zoneXs()).toEqual(originalZones))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: 'Fibonacci Time Zones 1',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('creates a bullish Trend-Based Fib Extension from three anchors', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} />,
+    )
+    const context = contexts.get(main)
+    const candles = candleWicks(context)
+    const levelLabels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            String(call.args[0]).includes('% '),
+        )
+        .map((call) => call.args[0])
+    const firstLevelStart = () => {
+      const calls = lastFrame(context)
+      const labelIndex = calls.findIndex(
+        (call) =>
+          call.op === 'fillText' && String(call.args[0]).startsWith('0.00% '),
+      )
+      const label = calls[labelIndex]
+      const y = Number(label?.args[2]) + 2
+      const move = calls
+        .slice(0, labelIndex)
+        .reverse()
+        .find((call) => call.op === 'moveTo' && Number(call.args[1]) === y)
+      return [Number(move?.args[0]), y] as const
+    }
+
+    await chooseFibonacciExtensionTool()
+    const anchors = [
+      [180, 180],
+      [340, 300],
+      [260, 240],
+    ] as const
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      clientX: anchors[0][0],
+      clientY: anchors[0][1],
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      clientX: anchors[0][0],
+      clientY: anchors[0][1],
+    })
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      clientX: anchors[1][0],
+      clientY: anchors[1][1],
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      clientX: anchors[1][0],
+      clientY: anchors[1][1],
+    })
+    fireEvent.pointerMove(overlay, {
+      clientX: anchors[2][0],
+      clientY: anchors[2][1],
+    })
+    await waitFor(() => expect(levelLabels()).toHaveLength(5))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(levelLabels()).toHaveLength(0))
+
+    await chooseFibonacciExtensionTool()
+    for (const [index, [clientX, clientY]] of anchors.entries()) {
+      if (index > 0) {
+        fireEvent.pointerMove(overlay, { clientX, clientY })
+      }
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+      fireEvent.pointerUp(overlay, { button: 0, clientX, clientY })
+    }
+    await waitFor(() => expect(levelLabels()).toHaveLength(5))
+    expect(levelLabels().map((label) => String(label).split(' ')[0])).toEqual([
+      '0.00%',
+      '61.80%',
+      '100.00%',
+      '161.80%',
+      '261.80%',
+    ])
+    expect(candleWicks(context)).toEqual(candles)
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const originalLabels = levelLabels()
+    const [levelX, levelY] = firstLevelStart()
+    dragPlot(overlay, [levelX + 20, levelY], [levelX + 40, levelY + 12])
+    await waitFor(() => expect(levelLabels()).not.toEqual(originalLabels))
+    const editedLabels = levelLabels()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(levelLabels()).toEqual(originalLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(levelLabels()).toEqual(editedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: /Trend-Based Fib Extension 1/i,
+      }),
+    ).toBeInTheDocument()
   })
 
   it('undoes and redoes a saved Fib level edit without changing the view', async () => {
@@ -3010,6 +11332,30 @@ describe('TradingChart chrome', () => {
     fireEvent.pointerDown(overlay, { button: 0, clientX: 260, clientY: 140 })
     await placeTextAnnotation(overlay, 'Symbol marker', [320, 180])
     await placeIconMarker(overlay, 'Circle', [420, 220])
+    await choosePositionTool('Long position')
+    dragPlot(overlay, [480, 150], [650, 330])
+    await chooseEllipseTool()
+    dragPlot(overlay, [500, 220], [650, 380])
+    await chooseLineTool('Vertical line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 620, clientY: 220 })
+    await chooseLineTool('Cross line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 350, clientY: 260 })
+    await chooseLineTool('Extended line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 220, clientY: 150 })
+    fireEvent.pointerMove(overlay, { clientX: 450, clientY: 260 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 450, clientY: 260 })
+    await chooseParallelChannelTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 480, clientY: 160 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 660, clientY: 250 })
+    fireEvent.pointerMove(overlay, { clientX: 570, clientY: 340 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 570, clientY: 340 })
+    await chooseDatePriceRangeTool()
+    dragPlot(overlay, [200, 160], [380, 280])
+    await chooseFibonacciExtensionTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 250, clientY: 180 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 430, clientY: 260 })
+    fireEvent.pointerMove(overlay, { clientX: 330, clientY: 220 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 330, clientY: 220 })
     fireEvent.click(screen.getByRole('button', { name: 'Percent scale' }))
     fireEvent.click(screen.getByRole('button', { name: '1 hour' }))
     fireEvent.click(
@@ -3025,6 +11371,32 @@ describe('TradingChart chrome', () => {
     ).toBeInTheDocument()
     expect(
       await screen.findByRole('treeitem', { name: /Circle marker 3/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Long position 4/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Ellipse 5/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Vertical line 6/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Cross line 7/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Extended line 8/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Parallel channel 9/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Date and Price Range 10/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', {
+        name: /Trend-Based Fib Extension 11/,
+      }),
     ).toBeInTheDocument()
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
       key: 'Escape',
@@ -3297,6 +11669,7 @@ describe('TradingChart chrome', () => {
       '5d',
       '1d',
       '',
+      'Replay',
       'UTC',
       'All hours',
       '%',
@@ -3365,7 +11738,7 @@ describe('TradingChart chrome', () => {
   it('gives every button its own accessible name and a tooltip', () => {
     const { container } = render(<TradingChart symbol="acme" />)
     const buttons = Array.from(container.querySelectorAll('button'))
-    expect(buttons).toHaveLength(46)
+    expect(buttons).toHaveLength(50)
     const labels = buttons.map(
       (button) => button.getAttribute('aria-label') ?? '',
     )
@@ -3680,6 +12053,663 @@ describe('TradingChart legend', () => {
     await waitFor(() => expect(row()).toHaveAttribute('data-direction', 'up'))
   })
 
+  it('reports raw crosshair time, bar and price, then clears on leave', async () => {
+    const onCrosshairMove = vi.fn()
+    const onVisibleTimeRangeChange = vi.fn()
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart
+        data={data}
+        defaultIndicators={[
+          {
+            instanceId: 'crosshair-volume',
+            definitionId: 'volume',
+            inputs: {},
+          },
+        ]}
+        onCrosshairMove={onCrosshairMove}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+        crosshairColor="#ff00aa"
+        crosshairLineStyle="solid"
+        pricePrecision={0}
+      />,
+    )
+    expect(onCrosshairMove).not.toHaveBeenCalled()
+    const middle = candleWicks(contexts.get(main))[1]! + 0.5
+    overlay.dispatchEvent(
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: middle,
+        clientY: 100,
+      }),
+    )
+    await waitFor(() => expect(onCrosshairMove).toHaveBeenCalled())
+    const mainEvent = onCrosshairMove.mock.lastCall?.[0]
+    expect(mainEvent).toEqual(
+      expect.objectContaining({
+        time: data[1]!.time,
+        bar: expect.objectContaining(data[1]!),
+        price: expect.any(Number),
+      }),
+    )
+    expect(
+      overlay.closest('.tc-chart')?.querySelector('.tc-legend__row')
+        ?.textContent,
+    ).toContain('O110H113L104C105')
+    const eventBeforeStyleChange = mainEvent
+    const wicksBeforeStyleChange = candleWicks(contexts.get(main))
+    const rangeCallsBeforeStyleChange =
+      onVisibleTimeRangeChange.mock.calls.length
+    rerender(
+      <TradingChart
+        data={data}
+        defaultIndicators={[
+          {
+            instanceId: 'crosshair-volume',
+            definitionId: 'volume',
+            inputs: {},
+          },
+        ]}
+        onCrosshairMove={onCrosshairMove}
+        onVisibleTimeRangeChange={onVisibleTimeRangeChange}
+        crosshairColor="#00aaff"
+        crosshairLineStyle="dotted"
+        pricePrecision={0}
+      />,
+    )
+    await nextFrame(main)
+    expect(candleWicks(contexts.get(main))).toEqual(wicksBeforeStyleChange)
+    expect(onVisibleTimeRangeChange).toHaveBeenCalledTimes(
+      rangeCallsBeforeStyleChange,
+    )
+    expect(onCrosshairMove.mock.lastCall?.[0]).toEqual(eventBeforeStyleChange)
+
+    overlay.dispatchEvent(
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: middle,
+        clientY: PLOT_HEIGHT - 50,
+      }),
+    )
+    await waitFor(() =>
+      expect(onCrosshairMove.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ time: data[1]!.time, price: null }),
+      ),
+    )
+
+    fireEvent.pointerLeave(overlay)
+    await waitFor(() => expect(onCrosshairMove).toHaveBeenLastCalledWith(null))
+  })
+
+  it('moves the focused crosshair by visible bars and clears it with Escape', async () => {
+    const onCrosshairMove = vi.fn()
+    const { container, main } = await mountChart(
+      <TradingChart data={data} onCrosshairMove={onCrosshairMove} />,
+    )
+    const stage = container.querySelector<HTMLElement>('.tc-chart__stage')!
+    stage.focus()
+    const candlesBefore = candleWicks(contexts.get(main))
+
+    fireEvent.keyDown(stage, { key: 'ArrowLeft' })
+    await waitFor(() =>
+      expect(onCrosshairMove.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ time: data[1]!.time }),
+      ),
+    )
+    const firstPrice = onCrosshairMove.mock.lastCall![0]!.price
+    expect(firstPrice).toEqual(expect.any(Number))
+
+    fireEvent.keyDown(stage, { key: 'ArrowLeft' })
+    await waitFor(() =>
+      expect(onCrosshairMove.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ time: data[0]!.time, price: firstPrice }),
+      ),
+    )
+    const callsAtLeftEdge = onCrosshairMove.mock.calls.length
+    fireEvent.keyDown(stage, { key: 'ArrowLeft' })
+    expect(onCrosshairMove).toHaveBeenCalledTimes(callsAtLeftEdge)
+    expect(candleWicks(contexts.get(main))).toEqual(candlesBefore)
+
+    fireEvent.keyDown(stage, { key: 'ArrowRight' })
+    await waitFor(() =>
+      expect(onCrosshairMove.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ time: data[1]!.time }),
+      ),
+    )
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(onCrosshairMove).toHaveBeenLastCalledWith(null))
+  })
+
+  it('ignores arrow keys while a non-Cursor drawing tool is active', async () => {
+    const onCrosshairMove = vi.fn()
+    const { container, main } = await mountChart(
+      <TradingChart data={data} onCrosshairMove={onCrosshairMove} />,
+    )
+    const before = candleWicks(contexts.get(main))
+    await chooseLineTool('Trend line')
+    const stage = container.querySelector<HTMLElement>('.tc-chart__stage')!
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'ArrowLeft' })
+    await nextFrame(main)
+    expect(onCrosshairMove).not.toHaveBeenCalled()
+    expect(candleWicks(contexts.get(main))).toEqual(before)
+  })
+
+  it('limits crosshair callback data to the Bar Replay cursor', async () => {
+    const onCrosshairMove = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart data={data} onCrosshairMove={onCrosshairMove} />,
+    )
+    const replayStartX = candleWicks(contexts.get(main))[1]! + 0.5
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: replayStartX,
+      clientY: 100,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: replayStartX,
+      clientY: 100,
+    })
+    await waitFor(() =>
+      expect(screen.getByLabelText('Replay position')).toHaveTextContent('2/3'),
+    )
+    overlay.dispatchEvent(
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: PLOT_WIDTH - AXIS_WIDTH - 4,
+        clientY: 100,
+      }),
+    )
+    await waitFor(() => {
+      const event = onCrosshairMove.mock.lastCall?.[0]
+      expect(event).not.toBeNull()
+      expect(event.time).toBeLessThanOrEqual(data[1]!.time)
+    })
+  })
+
+  it('reports raw bar click data with null price in an indicator pane', async () => {
+    const onBarClick = vi.fn()
+    const { main, overlay, unmount } = await mountChart(
+      <TradingChart
+        data={data}
+        onBarClick={onBarClick}
+        watermark="Sample chart"
+      />,
+    )
+    const x = candleWicks(contexts.get(main))[1]! + 0.5
+    const candlesBefore = candleWicks(contexts.get(main))
+    clickPlot(overlay, x, 100)
+    expect(onBarClick).toHaveBeenCalledOnce()
+    const primaryEvent = onBarClick.mock.lastCall![0] as BarClickEvent
+    expect(primaryEvent).toEqual(
+      expect.objectContaining({
+        time: data[1]!.time,
+        bar: data[1],
+        price: expect.any(Number),
+      }),
+    )
+    expect(candleWicks(contexts.get(main))).toEqual(candlesBefore)
+
+    unmount()
+    const paneView = await mountChart(
+      <TradingChart
+        data={data}
+        defaultIndicators={[
+          {
+            instanceId: 'bar-click-volume',
+            definitionId: 'volume',
+            inputs: {},
+          },
+        ]}
+        onBarClick={onBarClick}
+      />,
+    )
+    await screen.findByRole('group', { name: 'Volume values' })
+    const paneX = candleWicks(contexts.get(paneView.main))[1]! + 0.5
+    clickPlot(paneView.overlay, paneX, PLOT_HEIGHT - 50)
+    expect(onBarClick).toHaveBeenCalledTimes(2)
+    const indicatorEvent = onBarClick.mock.lastCall![0] as BarClickEvent
+    expect(indicatorEvent).toEqual(
+      expect.objectContaining({
+        time: data[1]!.time,
+        bar: data[1],
+        price: null,
+      }),
+    )
+  })
+
+  it('ignores bar drags, axes, drawing hits and Bar Replay selection', async () => {
+    const onBarClick = vi.fn()
+    const { main, overlay } = await mountChart(
+      <TradingChart data={data} onBarClick={onBarClick} />,
+    )
+    const xs = candleWicks(contexts.get(main))
+    fireEvent.pointerDown(overlay, {
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: xs[1]! + 0.5,
+      clientY: 100,
+    })
+    fireEvent.pointerMove(overlay, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: xs[1]! + 25,
+      clientY: 100,
+    })
+    fireEvent.pointerUp(overlay, {
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: xs[1]! + 25,
+      clientY: 100,
+    })
+    fireEvent.click(overlay, { button: 0, clientX: xs[1]! + 25, clientY: 100 })
+    clickPlot(overlay, PLOT_WIDTH - 3, 100)
+    expect(onBarClick).not.toHaveBeenCalled()
+
+    await chooseLineTool('Trend line')
+    clickPlot(overlay, xs[0]! + 0.5, 100)
+    clickPlot(overlay, xs[2]! + 0.5, 180)
+    await nextFrame(main)
+    clickPlot(overlay, (xs[0]! + xs[2]!) / 2, 140)
+    expect(onBarClick).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+    clickPlot(overlay, xs[1]! + 0.5, 100)
+    await waitFor(() =>
+      expect(screen.getByLabelText('Replay position')).toHaveTextContent('2/3'),
+    )
+    expect(onBarClick).not.toHaveBeenCalled()
+    clickPlot(overlay, PLOT_WIDTH - AXIS_WIDTH - 4, 100)
+    expect(onBarClick).toHaveBeenCalledOnce()
+    const replayEvent = onBarClick.mock.lastCall![0] as BarClickEvent
+    expect(replayEvent.time).toBeLessThanOrEqual(data[1]!.time)
+  })
+
+  it('synchronizes the UTC crosshair time while keeping each panel local to its price', async () => {
+    const onReceiverCrosshairMove = vi.fn()
+    const comparisonBars = data.map((bar) => ({
+      ...bar,
+      open: bar.open + 100,
+      high: bar.high + 100,
+      low: bar.low + 100,
+      close: bar.close + 100,
+    }))
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncCrosshair>
+        <TradingChart data={data} symbol="DEMO" />
+        <TradingChart
+          data={comparisonBars}
+          symbol="ACME"
+          onCrosshairMove={onReceiverCrosshairMove}
+        />
+      </TradingChartGrid>,
+    )
+    const plots = [
+      ...view.container.querySelectorAll<HTMLElement>('.tc-chart__plot'),
+    ]
+    const mains = [
+      ...view.container.querySelectorAll<HTMLCanvasElement>(
+        'canvas.tc-chart__canvas',
+      ),
+    ]
+    const overlays = [
+      ...view.container.querySelectorAll<HTMLCanvasElement>(
+        'canvas.tc-chart__overlay',
+      ),
+    ]
+    expect(plots).toHaveLength(2)
+    for (const plot of plots) {
+      Object.defineProperty(plot, 'clientWidth', {
+        value: PLOT_WIDTH,
+        configurable: true,
+      })
+      Object.defineProperty(plot, 'clientHeight', {
+        value: PLOT_HEIGHT,
+        configurable: true,
+      })
+    }
+    window.dispatchEvent(new Event('resize'))
+    await waitFor(() =>
+      expect(mains.every((canvas) => canvas.width === PLOT_WIDTH)).toBe(true),
+    )
+    const middle = candleWicks(contexts.get(mains[0]))[1]! + 0.5
+    fireEvent.pointerMove(overlays[0]!, {
+      pointerType: 'mouse',
+      clientX: middle,
+      clientY: 120,
+    })
+
+    const crosshairLines = (canvas: HTMLCanvasElement) => {
+      const calls = contexts.get(canvas)?.calls ?? []
+      let lastClear = 0
+      calls.forEach((call, index) => {
+        if (call.op === 'clearRect') lastClear = index
+      })
+      return calls
+        .slice(lastClear)
+        .filter(
+          (call) =>
+            call.op === 'lineTo' &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+    }
+    await waitFor(() => {
+      expect(crosshairLines(overlays[0]!)).toHaveLength(2)
+      expect(crosshairLines(overlays[1]!)).toHaveLength(1)
+      expect(onReceiverCrosshairMove.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({
+          time: data[1]!.time,
+          bar: expect.objectContaining(comparisonBars[1]!),
+          price: null,
+        }),
+      )
+    })
+    const targetLegend = view.container.querySelectorAll('.tc-legend__row')[2]!
+    expect(targetLegend.textContent).toContain('C205.00')
+
+    fireEvent.pointerLeave(overlays[0]!)
+    await waitFor(() => {
+      expect(crosshairLines(overlays[1]!)).toHaveLength(0)
+      expect(targetLegend.textContent).toContain('C208.00')
+      expect(onReceiverCrosshairMove).toHaveBeenLastCalledWith(null)
+    })
+    const stages =
+      view.container.querySelectorAll<HTMLElement>('.tc-chart__stage')
+    stages[0]!.focus()
+    fireEvent.keyDown(stages[0]!, { key: 'ArrowLeft' })
+    await waitFor(() =>
+      expect(onReceiverCrosshairMove.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({
+          time: data[1]!.time,
+          bar: expect.objectContaining(comparisonBars[1]!),
+          price: null,
+        }),
+      ),
+    )
+  })
+
+  it('synchronizes a manual price range with visible same-symbol panels only', async () => {
+    const { mains, overlays } = await mountPriceScaleGrid(true)
+    const initialSource = candleRects(contexts.get(mains[0]))
+    const initialReceiver = candleRects(contexts.get(mains[1]))
+    const otherSymbolBefore = candleRects(contexts.get(mains[2]))
+    fireEvent.pointerDown(overlays[0]!, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH - 4,
+      clientY: PLOT_HEIGHT / 2,
+    })
+    fireEvent.pointerMove(overlays[0]!, {
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH - 4,
+      clientY: PLOT_HEIGHT / 2 + 45,
+    })
+    fireEvent.pointerUp(overlays[0]!, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH - 4,
+      clientY: PLOT_HEIGHT / 2 + 45,
+    })
+    await waitFor(() => {
+      expect(candleRects(contexts.get(mains[0]))).not.toEqual(initialSource)
+      expect(candleRects(contexts.get(mains[1]))).not.toEqual(initialReceiver)
+    })
+    expect(candleRects(contexts.get(mains[0]))).toEqual(
+      candleRects(contexts.get(mains[1])),
+    )
+    expect(candleRects(contexts.get(mains[2]))).toEqual(otherSymbolBefore)
+  })
+
+  it('ignores a synchronized non-positive range for a log-scale receiver', async () => {
+    const negativeBars = series(100).map((bar) => ({
+      ...bar,
+      open: -100,
+      high: -99,
+      low: -101,
+      close: -100,
+    }))
+    const { container, mains, overlays } = await mountGridPair(
+      false,
+      negativeBars,
+      series(100),
+      true,
+      'DEMO',
+      'DEMO',
+    )
+    const panels = container.querySelectorAll<HTMLElement>(
+      '.tc-chart-grid__panel',
+    )
+    const logScale = within(panels[1]!).getByRole('button', {
+      name: 'Log scale',
+    })
+    const receiverBeforeLog = candleRects(contexts.get(mains[1]))
+    fireEvent.click(logScale)
+    await waitFor(() =>
+      expect(logScale).toHaveAttribute('aria-pressed', 'true'),
+    )
+    await waitFor(() =>
+      expect(candleRects(contexts.get(mains[1]))).not.toEqual(
+        receiverBeforeLog,
+      ),
+    )
+    const receiverBefore = candleRects(contexts.get(mains[1]))
+    const sourceBefore = candleRects(contexts.get(mains[0]))
+    fireEvent.pointerDown(overlays[0]!, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH - 4,
+      clientY: PLOT_HEIGHT / 2,
+    })
+    fireEvent.pointerMove(overlays[0]!, {
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH - 4,
+      clientY: PLOT_HEIGHT / 2 + 45,
+    })
+    fireEvent.pointerUp(overlays[0]!, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH - 4,
+      clientY: PLOT_HEIGHT / 2 + 45,
+    })
+    await waitFor(() =>
+      expect(candleRects(contexts.get(mains[0]))).not.toEqual(sourceBefore),
+    )
+    expect(candleRects(contexts.get(mains[1]))).toEqual(receiverBefore)
+    expect(logScale).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('synchronizes visible time ranges after normal cursor wheel zoom and pan', async () => {
+    const { mains, overlays } = await mountGridPair(true)
+    const initial = candleWicks(contexts.get(mains[1]))
+    fireEvent.wheel(overlays[0]!, {
+      clientX: PLOT_WIDTH / 2,
+      clientY: PLOT_HEIGHT / 2,
+      deltaY: -120,
+    })
+    await waitFor(() =>
+      expect(candleWicks(contexts.get(mains[1]))).not.toEqual(initial),
+    )
+    const afterWheel = candleWicks(contexts.get(mains[1]))
+    const sourceAfterWheel = candleWicks(contexts.get(mains[0]))
+    expect(sourceAfterWheel).toHaveLength(afterWheel.length)
+    sourceAfterWheel.forEach((x, index) =>
+      expect(x).toBeCloseTo(afterWheel[index]!, 3),
+    )
+
+    fireEvent.pointerDown(overlays[0]!, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH / 2,
+      clientY: PLOT_HEIGHT / 2,
+    })
+    fireEvent.pointerMove(overlays[0]!, {
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH / 2 - 40,
+      clientY: PLOT_HEIGHT / 2,
+    })
+    fireEvent.pointerUp(overlays[0]!, {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: PLOT_WIDTH / 2 - 40,
+      clientY: PLOT_HEIGHT / 2,
+    })
+    await waitFor(() =>
+      expect(candleWicks(contexts.get(mains[1]))).not.toEqual(afterWheel),
+    )
+    const sourceAfterPan = candleWicks(contexts.get(mains[0]))
+    const receiverAfterPan = candleWicks(contexts.get(mains[1]))
+    expect(sourceAfterPan).toHaveLength(receiverAfterPan.length)
+    sourceAfterPan.forEach((x, index) =>
+      expect(x).toBeCloseTo(receiverAfterPan[index]!, 3),
+    )
+  })
+
+  it('leaves sibling viewports unchanged when time-scale synchronization is disabled', async () => {
+    const { mains, overlays } = await mountGridPair(false)
+    const initial = candleWicks(contexts.get(mains[1]))
+    fireEvent.wheel(overlays[0]!, {
+      clientX: PLOT_WIDTH / 2,
+      clientY: PLOT_HEIGHT / 2,
+      deltaY: -120,
+    })
+    await waitFor(() =>
+      expect(candleWicks(contexts.get(mains[0]))).not.toEqual(initial),
+    )
+    expect(candleWicks(contexts.get(mains[1]))).toEqual(initial)
+  })
+
+  it('keeps a receiver view when its loaded history cannot cover the source range', async () => {
+    const { mains, overlays } = await mountGridPair(
+      true,
+      series(100),
+      series(10),
+    )
+    const receiverInitial = candleWicks(contexts.get(mains[1]))
+    const sourceInitial = candleWicks(contexts.get(mains[0]))
+    fireEvent.wheel(overlays[0]!, {
+      clientX: PLOT_WIDTH / 2,
+      clientY: PLOT_HEIGHT / 2,
+      deltaY: -120,
+    })
+    await waitFor(() =>
+      expect(candleWicks(contexts.get(mains[0]))).not.toEqual(sourceInitial),
+    )
+    expect(candleWicks(contexts.get(mains[1]))).toEqual(receiverInitial)
+  })
+
+  it('synchronizes interval-menu and range-tab requests across chart panels', async () => {
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncInterval>
+        <IntervalStatefulChart symbol="DEMO" />
+        <IntervalStatefulChart symbol="ACME" />
+      </TradingChartGrid>,
+    )
+    const panels = view.container.querySelectorAll<HTMLElement>(
+      '.tc-chart-grid__panel',
+    )
+    const source = within(panels[0]!)
+    const receiver = within(panels[1]!)
+    await waitFor(() => {
+      expect(
+        source.getByRole('button', { name: '5 minutes' }),
+      ).toBeInTheDocument()
+      expect(
+        receiver.getByRole('button', { name: '5 minutes' }),
+      ).toBeInTheDocument()
+    })
+    fireEvent.click(source.getByRole('button', { name: '5 minutes' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '1 hour' }))
+    await waitFor(() => {
+      expect(source.getByRole('button', { name: '1 hour' })).toBeInTheDocument()
+      expect(
+        receiver.getByRole('button', { name: '1 hour' }),
+      ).toBeInTheDocument()
+    })
+    fireEvent.click(
+      source.getByRole('button', { name: '5 years in 1 week intervals' }),
+    )
+    await waitFor(() => {
+      expect(source.getByRole('button', { name: '1 week' })).toBeInTheDocument()
+      expect(
+        receiver.getByRole('button', { name: '1 week' }),
+      ).toBeInTheDocument()
+    })
+    expect(
+      source.getByRole('group', { name: 'DEMO chart' }),
+    ).toBeInTheDocument()
+    expect(
+      receiver.getByRole('group', { name: 'ACME chart' }),
+    ).toBeInTheDocument()
+  })
+
+  it('forwards synchronized intervals to controlled children without changing their prop value', async () => {
+    const onIntervalChange = vi.fn()
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncInterval>
+        <IntervalStatefulChart symbol="DEMO" />
+        <TradingChart
+          datafeed={createSyntheticDatafeed()}
+          symbol="ACME"
+          interval="5m"
+          onIntervalChange={onIntervalChange}
+        />
+      </TradingChartGrid>,
+    )
+    const panels = view.container.querySelectorAll<HTMLElement>(
+      '.tc-chart-grid__panel',
+    )
+    const source = within(panels[0]!)
+    const receiver = within(panels[1]!)
+    await waitFor(() =>
+      expect(
+        source.getByRole('button', { name: '5 minutes' }),
+      ).toBeInTheDocument(),
+    )
+    fireEvent.click(source.getByRole('button', { name: '5 minutes' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '1 hour' }))
+    await waitFor(() => expect(onIntervalChange).toHaveBeenCalledWith('1h'))
+    expect(
+      receiver.getByRole('button', { name: '5 minutes' }),
+    ).toBeInTheDocument()
+  })
+
+  it('does not change a static-data panel whose interval controls are disabled', async () => {
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncInterval>
+        <IntervalStatefulChart symbol="DEMO" />
+        <TradingChart data={data} symbol="ACME" defaultInterval="5m" />
+      </TradingChartGrid>,
+    )
+    const panels = view.container.querySelectorAll<HTMLElement>(
+      '.tc-chart-grid__panel',
+    )
+    const source = within(panels[0]!)
+    const staticPanel = within(panels[1]!)
+    await waitFor(() =>
+      expect(
+        source.getByRole('button', { name: '5 minutes' }),
+      ).toBeInTheDocument(),
+    )
+    expect(
+      staticPanel.getByRole('button', { name: '5 minutes' }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(source.getByRole('button', { name: '5 minutes' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '1 hour' }))
+    await waitFor(() =>
+      expect(
+        source.getByRole('button', { name: '1 hour' }),
+      ).toBeInTheDocument(),
+    )
+    expect(
+      staticPanel.getByRole('button', { name: '5 minutes' }),
+    ).toBeInTheDocument()
+  })
+
   it('formats the volume compactly', async () => {
     const big: Bar[] = [
       { ...data[0], volume: 250 },
@@ -3722,6 +12752,109 @@ describe('TradingChart price scale', () => {
     )
     expect(button('Log scale')).toHaveAttribute('aria-pressed', 'false')
     expect(button('Percent scale')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('opens a chart-body context menu and preserves the price-axis menu', async () => {
+    const { overlay } = await mountChart(<TradingChart />)
+    const chart = screen.getByRole('group', { name: 'DEMO chart' })
+    expect(fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })).toBe(
+      false,
+    )
+    const menu = await screen.findByRole('menu', { name: 'Chart context menu' })
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Reset chart view' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('menu', { name: 'Chart context menu' }),
+      ).toBeNull(),
+    )
+    expect(chart).toHaveFocus()
+    expect(fireEvent.contextMenu(overlay, right)).toBe(false)
+    expect(
+      await screen.findByRole('menu', { name: 'Price scale' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menu', { name: 'Chart context menu' }),
+    ).toBeNull()
+  })
+
+  it('resets the view and opens supported chart actions from the context menu', async () => {
+    const { overlay } = await mountChart(<TradingChart />)
+    const day = button('1 day in 1 minute intervals')
+    fireEvent.click(day)
+    expect(day).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Reset chart view' }),
+    )
+    expect(day).not.toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Add text note' }),
+    )
+    expect(button('Annotation tools')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(screen.getByRole('img'), { key: 'Escape' })
+
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Object Tree' }),
+    )
+    expect(
+      await screen.findByRole('dialog', { name: 'Object tree' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Chart settings' }),
+    ).toBeInTheDocument()
+  })
+
+  it('toggles and removes drawings from the chart context menu', async () => {
+    const { overlay } = await mountChart(<TradingChart data={series(40)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Horizontal line' }),
+    )
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 300, clientY: 200 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 300, clientY: 200 })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', {
+        name: 'Hide all drawings',
+      }),
+    )
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    expect(
+      await screen.findByRole('menuitemcheckbox', {
+        name: 'Hide all drawings',
+        checked: true,
+      }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole('menuitemcheckbox', { name: 'Hide all drawings' }),
+    )
+    fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Remove all drawings' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(screen.getByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
   })
 
   it('moves hit testing to the left and restores keyboard focus', async () => {
@@ -3980,6 +13113,7 @@ describe('TradingChart minute feed', () => {
 
 describe('TradingChart symbol search', () => {
   it('searches, resolves and replaces the active symbol', async () => {
+    const onSymbolChange = vi.fn<(symbol: string) => void>()
     const symbols: Record<string, SymbolInfo> = {
       DEMO: {
         symbol: 'DEMO',
@@ -4026,7 +13160,11 @@ describe('TradingChart symbol search', () => {
       unsubscribeBars: () => {},
     }
     const { container } = await mountChart(
-      <TradingChart datafeed={datafeed} defaultInterval="1m" />,
+      <TradingChart
+        datafeed={datafeed}
+        defaultInterval="1m"
+        onSymbolChange={onSymbolChange}
+      />,
     )
     await waitFor(() =>
       expect(screen.getByRole('img')).toHaveAccessibleName(/3 bars/),
@@ -4048,11 +13186,291 @@ describe('TradingChart symbol search', () => {
     expect(container.querySelector('.tc-legend')).toHaveTextContent('Acme Corp')
     expect(container.querySelector('.tc-legend')).toHaveTextContent('XNAS')
     expect(datafeed.resolveSymbol).toHaveBeenLastCalledWith('ACME')
+    expect(onSymbolChange).toHaveBeenCalledExactlyOnceWith('ACME')
+  })
+
+  it('synchronizes selected symbols through each panel feed and keeps local settings', async () => {
+    const source = createComparisonDatafeed()
+    const receiver = createComparisonDatafeed()
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncSymbol>
+        <TradingChart
+          datafeed={source.feed}
+          symbol="DEMO"
+          defaultInterval="1m"
+        />
+        <TradingChart
+          datafeed={receiver.feed}
+          symbol="DEMO"
+          defaultInterval="5m"
+          defaultChartStyle="line"
+        />
+      </TradingChartGrid>,
+    )
+    const panels = view.container.querySelectorAll<HTMLElement>(
+      '.tc-chart-grid__panel',
+    )
+    const sourcePanel = within(panels[0]!)
+    const receiverPanel = within(panels[1]!)
+    await waitFor(() => {
+      expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/DEMO 1m/)
+      expect(receiverPanel.getByRole('img')).toHaveAccessibleName(/DEMO 5m/)
+    })
+    fireEvent.click(sourcePanel.getByRole('button', { name: 'Symbol search' }))
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'Search symbols' }),
+      { target: { value: 'alt' } },
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: /ALT Alternative Co/ }),
+    )
+    await waitFor(() => {
+      expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/ALT 1m/)
+      expect(receiverPanel.getByRole('img')).toHaveAccessibleName(/ALT 5m/)
+    })
+    expect(source.resolveSymbol).toHaveBeenLastCalledWith('ALT')
+    expect(receiver.resolveSymbol).toHaveBeenLastCalledWith('ALT')
+    expect(
+      receiverPanel.getByRole('button', { name: 'Chart style: Line' }),
+    ).toBeInTheDocument()
+    expect(
+      receiverPanel.getByRole('button', { name: '5 minutes' }),
+    ).toBeInTheDocument()
+
+    view.rerender(
+      <TradingChartGrid defaultLayout="twoColumns" syncSymbol>
+        <TradingChart
+          datafeed={source.feed}
+          symbol="DEMO"
+          defaultInterval="1m"
+        />
+        <TradingChart
+          datafeed={receiver.feed}
+          symbol="MAIN"
+          defaultInterval="5m"
+          defaultChartStyle="line"
+        />
+      </TradingChartGrid>,
+    )
+    await waitFor(() =>
+      expect(receiverPanel.getByRole('img')).toHaveAccessibleName(/MAIN 5m/),
+    )
+    expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/ALT 1m/)
+  })
+
+  it('does not sync a symbol into a static-data panel', async () => {
+    const source = createComparisonDatafeed()
+    const staticFeed = createComparisonDatafeed()
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncSymbol>
+        <TradingChart
+          datafeed={source.feed}
+          symbol="DEMO"
+          defaultInterval="1m"
+        />
+        <TradingChart data={data} datafeed={staticFeed.feed} symbol="ACME" />
+      </TradingChartGrid>,
+    )
+    const panels = view.container.querySelectorAll<HTMLElement>(
+      '.tc-chart-grid__panel',
+    )
+    const sourcePanel = within(panels[0]!)
+    const staticPanel = within(panels[1]!)
+    await waitFor(() =>
+      expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/DEMO 1m/),
+    )
+    fireEvent.click(sourcePanel.getByRole('button', { name: 'Symbol search' }))
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'Search symbols' }),
+      { target: { value: 'alt' } },
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: /ALT Alternative Co/ }),
+    )
+    await waitFor(() =>
+      expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/ALT 1m/),
+    )
+    expect(staticPanel.getByRole('img')).toHaveAccessibleName(/ACME/)
+    expect(staticFeed.resolveSymbol).not.toHaveBeenCalled()
+  })
+
+  it('keeps a controlled symbol selection on the prop until the parent updates it', async () => {
+    const feed = createComparisonDatafeed()
+    const onSymbolChange = vi.fn<(symbol: string) => void>()
+    const view = await mountChart(
+      <TradingChart
+        datafeed={feed.feed}
+        symbol="DEMO"
+        defaultInterval="1m"
+        onSymbolChange={onSymbolChange}
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(/DEMO 1m/),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Symbol search' }))
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'Search symbols' }),
+      {
+        target: { value: 'alt' },
+      },
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: /ALT Alternative Co/ }),
+    )
+    expect(onSymbolChange).toHaveBeenCalledExactlyOnceWith('ALT')
+    expect(screen.getByRole('img')).toHaveAccessibleName(/DEMO 1m/)
+    expect(feed.resolveSymbol).not.toHaveBeenCalledWith('ALT')
+
+    view.rerender(
+      <TradingChart
+        datafeed={feed.feed}
+        symbol="ALT"
+        defaultInterval="1m"
+        onSymbolChange={onSymbolChange}
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(/ALT 1m/),
+    )
+    expect(onSymbolChange).toHaveBeenCalledExactlyOnceWith('ALT')
+  })
+
+  it('requests a controlled grid receiver symbol and waits for its prop', async () => {
+    const source = createComparisonDatafeed()
+    const receiver = createComparisonDatafeed()
+    const onSymbolChange = vi.fn<(symbol: string) => void>()
+    const view = render(
+      <TradingChartGrid defaultLayout="twoColumns" syncSymbol>
+        <TradingChart datafeed={source.feed} defaultInterval="1m" />
+        <TradingChart
+          datafeed={receiver.feed}
+          symbol="DEMO"
+          onSymbolChange={onSymbolChange}
+          defaultInterval="5m"
+        />
+      </TradingChartGrid>,
+    )
+    const panels = view.container.querySelectorAll<HTMLElement>(
+      '.tc-chart-grid__panel',
+    )
+    const sourcePanel = within(panels[0]!)
+    const receiverPanel = within(panels[1]!)
+    await waitFor(() => {
+      expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/DEMO 1m/)
+      expect(receiverPanel.getByRole('img')).toHaveAccessibleName(/DEMO 5m/)
+    })
+    fireEvent.click(sourcePanel.getByRole('button', { name: 'Symbol search' }))
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'Search symbols' }),
+      {
+        target: { value: 'alt' },
+      },
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: /ALT Alternative Co/ }),
+    )
+    await waitFor(() =>
+      expect(onSymbolChange).toHaveBeenCalledExactlyOnceWith('ALT'),
+    )
+    expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/ALT 1m/)
+    expect(receiverPanel.getByRole('img')).toHaveAccessibleName(/DEMO 5m/)
+
+    view.rerender(
+      <TradingChartGrid defaultLayout="twoColumns" syncSymbol>
+        <TradingChart datafeed={source.feed} defaultInterval="1m" />
+        <TradingChart
+          datafeed={receiver.feed}
+          symbol="ALT"
+          onSymbolChange={onSymbolChange}
+          defaultInterval="5m"
+        />
+      </TradingChartGrid>,
+    )
+    await waitFor(() =>
+      expect(receiverPanel.getByRole('img')).toHaveAccessibleName(/ALT 5m/),
+    )
+    expect(sourcePanel.getByRole('img')).toHaveAccessibleName(/ALT 1m/)
+  })
+
+  it('requests controlled symbol changes when restoring a different-symbol layout', async () => {
+    const feed = createComparisonDatafeed()
+    const onSymbolChange = vi.fn<(symbol: string) => void>()
+    const storage = createLayoutStorage([
+      savedLayout('alt-layout', 'ALT layout', {
+        symbol: 'ALT',
+        interval: '5m',
+        chartStyle: 'line',
+      }),
+    ])
+    const view = await mountChart(
+      <TradingChart
+        datafeed={feed.feed}
+        symbol="DEMO"
+        defaultInterval="1m"
+        onSymbolChange={onSymbolChange}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(/DEMO 1m/),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout ALT layout' }),
+    )
+    await waitFor(() =>
+      expect(onSymbolChange).toHaveBeenCalledExactlyOnceWith('ALT'),
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Update the controlled symbol prop',
+    )
+    expect(screen.getByRole('img')).toHaveAccessibleName(/DEMO 1m/)
+    expect(
+      screen.getByRole('button', { name: 'Chart style: Candles' }),
+    ).toBeInTheDocument()
+
+    view.rerender(
+      <TradingChart
+        datafeed={feed.feed}
+        symbol="ALT"
+        defaultInterval="1m"
+        onSymbolChange={onSymbolChange}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(/ALT 1m/),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Load layout ALT layout' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(/ALT 5m/),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Chart style: Line' }),
+    ).toBeInTheDocument()
   })
 
   it('adds multiple Compare series on a percentage scale and removes only one', async () => {
-    const { feed, resolveSymbol, subscribeBars, unsubscribeBars } =
+    const { feed, getBars, resolveSymbol, subscribeBars, unsubscribeBars } =
       createComparisonDatafeed()
+    const streams = new Map<
+      string,
+      Array<{
+        id: string
+        onBar: (next: Bar) => void
+        onStatus: (status: DatafeedStreamStatus) => void
+      }>
+    >()
+    subscribeBars.mockImplementation((info, onBar, id, onStatus) => {
+      if (!onStatus) throw new Error('status callback is required')
+      const symbolStreams = streams.get(info.symbol) ?? []
+      symbolStreams.push({ id, onBar, onStatus })
+      streams.set(info.symbol, symbolStreams)
+      onStatus('connected')
+    })
     const { container } = await mountChart(
       <TradingChart datafeed={feed} defaultInterval="1m" />,
     )
@@ -4103,6 +13521,26 @@ describe('TradingChart symbol search', () => {
       swatches[1]!.getAttribute('style'),
     )
 
+    const originalComp = streams.get('COMP')![0]!
+    const initialAltCount = streams.get('ALT')!.length
+    const barsBeforeRetry = getBars.mock.calls.length
+    act(() => originalComp.onStatus('disconnected'))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Live updates disconnected',
+    )
+    expect(screen.getAllByText('+20.00%')).toHaveLength(2)
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Retry COMP live updates' }),
+    )
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    const activeComp = streams.get('COMP')!.at(-1)!
+    expect(activeComp.id).not.toBe(originalComp.id)
+    expect(unsubscribeBars).toHaveBeenCalledWith(originalComp.id)
+    expect(getBars).toHaveBeenCalledTimes(barsBeforeRetry)
+    expect(streams.get('ALT')).toHaveLength(initialAltCount)
+    act(() => originalComp.onStatus('disconnected'))
+    expect(screen.queryByRole('status')).toBeNull()
+
     await addComparison('comp', /COMP Comparison Co TEST/)
     expect(
       screen.getAllByRole('button', { name: /Remove COMP comparison/ }),
@@ -4111,9 +13549,7 @@ describe('TradingChart symbol search', () => {
       resolveSymbol.mock.calls.filter(([symbol]) => symbol === 'COMP'),
     ).toHaveLength(1)
 
-    const compareId = subscribeBars.mock.calls.find(
-      ([info]) => info.symbol === 'COMP',
-    )?.[2]
+    const compareId = streams.get('COMP')?.at(-1)?.id
     expect(compareId).toBeTruthy()
     fireEvent.click(
       screen.getByRole('button', { name: 'Remove COMP comparison' }),
@@ -4125,6 +13561,104 @@ describe('TradingChart symbol search', () => {
     )
     expect(screen.queryByText('Comparison Co')).toBeNull()
     expect(screen.getByText('Alternative Co')).toBeInTheDocument()
+    expect(
+      screen.getByRole('group', { name: 'DEMO chart' }),
+    ).toBeInTheDocument()
+  })
+
+  it('retries comparison connection and history errors independently', async () => {
+    const { feed, infos, getBars, resolveSymbol, subscribeBars } =
+      createComparisonDatafeed()
+    let failCompResolution = true
+    resolveSymbol.mockImplementation(async (symbol) => {
+      if (symbol === 'COMP' && failCompResolution) {
+        failCompResolution = false
+        throw new Error('temporary comparison resolution failure')
+      }
+      const info = infos[symbol]
+      if (!info) throw new Error(`Unknown symbol ${symbol}`)
+      return info
+    })
+    let failAltHistory = true
+    const getBarsNormally = getBars.getMockImplementation()!
+    getBars.mockImplementation(async (info, request) => {
+      if (info.symbol === 'ALT' && failAltHistory) {
+        failAltHistory = false
+        throw new Error('temporary comparison history failure')
+      }
+      return getBarsNormally(info, request)
+    })
+    await mountChart(<TradingChart datafeed={feed} defaultInterval="1m" />)
+    await waitFor(() =>
+      expect(screen.getByRole('img')).toHaveAccessibleName(/DEMO 1m.*3 bars/),
+    )
+
+    const addComparison = async (query: string, resultName: RegExp) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Compare symbols',
+      })
+      fireEvent.change(
+        within(dialog).getByRole('searchbox', {
+          name: 'Search comparison symbols',
+        }),
+        { target: { value: query } },
+      )
+      fireEvent.click(
+        await within(dialog).findByRole('button', { name: resultName }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Compare symbols' }),
+        ).toBeNull(),
+      )
+    }
+
+    await addComparison('alt', /ALT Alternative Co TEST/)
+    expect(
+      await screen.findByText('Could not load chart history.'),
+    ).toBeInTheDocument()
+    const altResolutionsBeforeRetry = resolveSymbol.mock.calls.filter(
+      ([symbol]) => symbol === 'ALT',
+    ).length
+    const altSubscriptionsBeforeRetry = subscribeBars.mock.calls.filter(
+      ([info]) => info.symbol === 'ALT',
+    ).length
+    fireEvent.click(screen.getByRole('button', { name: 'Retry ALT history' }))
+    await waitFor(() => expect(screen.getByText('+20.00%')).toBeInTheDocument())
+    expect(
+      getBars.mock.calls.filter(([info]) => info.symbol === 'ALT'),
+    ).toHaveLength(2)
+    expect(
+      resolveSymbol.mock.calls.filter(([symbol]) => symbol === 'ALT'),
+    ).toHaveLength(altResolutionsBeforeRetry)
+    expect(
+      subscribeBars.mock.calls.filter(([info]) => info.symbol === 'ALT'),
+    ).toHaveLength(altSubscriptionsBeforeRetry)
+
+    await addComparison('comp', /COMP Comparison Co TEST/)
+    expect(
+      await screen.findByText('Could not connect to chart data.'),
+    ).toBeInTheDocument()
+    const demoBarsBeforeCompRetry = getBars.mock.calls.filter(
+      ([info]) => info.symbol === 'DEMO',
+    ).length
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Retry COMP connection' }),
+    )
+    await waitFor(() => expect(screen.getAllByText('+20.00%')).toHaveLength(2))
+    expect(
+      resolveSymbol.mock.calls.filter(([symbol]) => symbol === 'COMP'),
+    ).toHaveLength(2)
+    expect(
+      getBars.mock.calls.filter(([info]) => info.symbol === 'COMP'),
+    ).toHaveLength(1)
+    expect(
+      getBars.mock.calls.filter(([info]) => info.symbol === 'ALT'),
+    ).toHaveLength(2)
+    expect(
+      getBars.mock.calls.filter(([info]) => info.symbol === 'DEMO'),
+    ).toHaveLength(demoBarsBeforeCompRetry)
     expect(
       screen.getByRole('group', { name: 'DEMO chart' }),
     ).toBeInTheDocument()
@@ -4220,6 +13754,10 @@ describe('TradingChart active indicators', () => {
         indicators: [
           { definitionId: 'sma', inputs: { period: 5 } },
           { definitionId: 'sma', inputs: { period: 20 } },
+          {
+            definitionId: 'stochastic',
+            inputs: { lookback: 10, kSmoothing: 2, dSmoothing: 4 },
+          },
         ],
       },
     ]
@@ -4249,9 +13787,17 @@ describe('TradingChart active indicators', () => {
     expect(applied.map(({ definitionId }) => definitionId)).toEqual([
       'sma',
       'sma',
+      'stochastic',
     ])
-    expect(new Set(applied.map(({ instanceId }) => instanceId)).size).toBe(2)
-    expect(applied.map(({ inputs }) => inputs.period)).toEqual([5, 20])
+    expect(new Set(applied.map(({ instanceId }) => instanceId)).size).toBe(3)
+    expect(applied.slice(0, 2).map(({ inputs }) => inputs.period)).toEqual([
+      5, 20,
+    ])
+    expect(applied[2]?.inputs).toEqual({
+      lookback: 10,
+      kSmoothing: 2,
+      dSmoothing: 4,
+    })
     expect(
       screen.queryByRole('group', { name: 'Active indicators' }),
     ).toBeNull()
@@ -4262,6 +13808,11 @@ describe('TradingChart active indicators', () => {
         screen.getAllByRole('button', { name: 'Settings for Moving Average' }),
       ).toHaveLength(2),
     )
+    expect(
+      await screen.findByRole('button', {
+        name: 'Settings for Stochastic Oscillator',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('recalculates from live source bars without following the visual candle transformation', async () => {
@@ -4350,6 +13901,7 @@ describe('TradingChart active indicators', () => {
       type: 'stock',
       timezone: 'America/New_York',
       session: '0930-1600:23456',
+      extendedSession: '0400-2000:23456',
       priceScale: 100,
       minMove: 1,
     }
@@ -4362,11 +13914,14 @@ describe('TradingChart active indicators', () => {
       volume: 1,
     })
     const feedBars = [
+      minuteBar('2026-01-05T08:59:00Z', 1),
+      minuteBar('2026-01-05T09:00:00Z', 2),
       minuteBar('2026-01-05T14:29:00Z', 5),
       minuteBar('2026-01-05T14:30:00Z', 10),
       minuteBar('2026-01-05T14:31:00Z', 12),
       minuteBar('2026-01-05T20:59:00Z', 20),
       minuteBar('2026-01-05T21:00:00Z', 25),
+      minuteBar('2026-01-06T01:00:00Z', 30),
     ]
     const tokyoInfo = {
       ...marketInfo,
@@ -4411,7 +13966,7 @@ describe('TradingChart active indicators', () => {
     )
     expect(screen.queryByRole('menu')).toBeNull()
     await waitFor(() =>
-      expect(screen.getByRole('img')).toHaveAccessibleName(/5 bars/),
+      expect(screen.getByRole('img')).toHaveAccessibleName(/6 bars/),
     )
     await waitFor(() => expect(sma()).toContain('25.00'))
     expect(datafeed.getBars).toHaveBeenCalledOnce()
@@ -4476,7 +14031,7 @@ describe('TradingChart active indicators', () => {
         screen.getByRole('button', { name: 'Timezone' }),
       ).toHaveTextContent('Asia/Tokyo'),
     )
-    expect(screen.getByRole('img')).toHaveAccessibleName(/5 bars/)
+    expect(screen.getByRole('img')).toHaveAccessibleName(/8 bars/)
     expect(container.querySelector('.tc-chart')).toBeInTheDocument()
     expect(datafeed.getBars).toHaveBeenCalledTimes(4)
     expect(datafeed.subscribeBars).toHaveBeenCalledTimes(4)
@@ -4705,6 +14260,124 @@ describe('TradingChart snapshots', () => {
   })
 })
 
+describe('TradingChart data export', () => {
+  it('downloads loaded source bars through the plot menu, even for Renko', async () => {
+    const browser = mockCsvBrowser()
+    const source = [10, 12, 14, 10, 4].map((close, index) => ({
+      time: END - (4 - index) * HOUR,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: index + 1,
+    }))
+    try {
+      const { overlay } = await mountChart(
+        <TradingChart
+          data={source}
+          defaultInterval="1h"
+          defaultChartStyle="renko"
+        />,
+      )
+      const image = screen.getByRole('img')
+      const accessibleName = image.getAttribute('aria-label')
+      fireEvent.contextMenu(overlay, { clientX: 300, clientY: 200 })
+      fireEvent.click(
+        screen.getByRole('menuitem', { name: 'Export chart data' }),
+      )
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Chart data downloaded.',
+      )
+      expect(image).toHaveAttribute('aria-label', accessibleName)
+      await waitFor(() => expect(browser.blobs).toHaveLength(1))
+      const csv = await browser.blobs[0]!.text()
+      expect(csv.split('\r\n')).toHaveLength(source.length + 1)
+      expect(csv).toContain('time,open,high,low,close,volume')
+      expect(csv).toContain(new Date(source[0]!.time).toISOString())
+      expect(browser.filenames[0]).toMatch(/^DEMO_1h_.*_data\.csv$/)
+      await waitFor(() =>
+        expect(browser.revokeObjectURL).toHaveBeenCalledWith('blob:chart-data'),
+      )
+    } finally {
+      browser.restore()
+    }
+  })
+
+  it('exports only source bars through the replay cursor from Quick Search', async () => {
+    const browser = mockCsvBrowser()
+    const source = series(40)
+    try {
+      const { overlay } = await mountChart(
+        <TradingChart data={source} defaultInterval="1h" />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Bar Replay' }))
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        pointerType: 'mouse',
+        clientX: 300,
+        clientY: 200,
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        pointerType: 'mouse',
+        clientX: 300,
+        clientY: 200,
+      })
+      const replayPosition = await screen.findByLabelText('Replay position')
+      const sourceBarsThroughCursor = Number(
+        /^(\d+)\//.exec(replayPosition.textContent ?? '')?.[1],
+      )
+      expect(sourceBarsThroughCursor).toBeGreaterThan(0)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+      fireEvent.change(
+        screen.getByRole('searchbox', {
+          name: 'Search drawings, settings and functions',
+        }),
+        { target: { value: 'export chart data' } },
+      )
+      fireEvent.click(screen.getByRole('option', { name: 'Export chart data' }))
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Chart data downloaded.',
+      )
+      await waitFor(() => expect(browser.blobs).toHaveLength(1))
+      const csv = await browser.blobs[0]!.text()
+      expect(csv.split('\r\n')).toHaveLength(sourceBarsThroughCursor + 1)
+      expect(csv).toContain(
+        new Date(source[sourceBarsThroughCursor - 1]!.time).toISOString(),
+      )
+      expect(csv).not.toContain(new Date(source.at(-1)!.time).toISOString())
+      await waitFor(() =>
+        expect(browser.revokeObjectURL).toHaveBeenCalledWith('blob:chart-data'),
+      )
+    } finally {
+      browser.restore()
+    }
+  })
+
+  it('reports browser download failure without changing chart state', async () => {
+    const browser = mockCsvBrowser(true)
+    try {
+      await mountChart(<TradingChart data={series(5)} />)
+      const image = screen.getByRole('img')
+      const accessibleName = image.getAttribute('aria-label')
+      fireEvent.contextMenu(
+        document.querySelector('canvas.tc-chart__overlay')!,
+        { clientX: 300, clientY: 200 },
+      )
+      fireEvent.click(
+        screen.getByRole('menuitem', { name: 'Export chart data' }),
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not download chart data.',
+      )
+      expect(image).toHaveAttribute('aria-label', accessibleName)
+    } finally {
+      browser.restore()
+    }
+  })
+})
+
 describe('TradingChart layouts', () => {
   it('saves chart settings, indicators and drawings without market bars', async () => {
     const records: ChartLayoutRecord[] = []
@@ -4887,6 +14560,643 @@ describe('TradingChart layouts', () => {
       'aria-disabled',
       'true',
     )
+  })
+
+  it('saves and restores Price range separately from temporary Measure', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(24)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await choosePriceRange()
+    dragPlot(overlay, [140, 130], [420, 345])
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Range layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'priceRange',
+        anchors: expect.any(Array),
+      }),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Price range 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Range layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Price range 1/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
+  it('saves and restores Long and Short Position drawing types', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await choosePositionTool('Long position')
+    dragPlot(overlay, [150, 150], [390, 340])
+    await choosePositionTool('Short position')
+    dragPlot(overlay, [190, 340], [520, 150])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Positions' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'longPosition',
+        anchors: expect.any(Array),
+      }),
+      expect.objectContaining({
+        type: 'shortPosition',
+        anchors: expect.any(Array),
+      }),
+    ])
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Positions' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Long position 1/i }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: /Short position 2/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
+  it('saves and restores Ellipse type and two anchors in chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseEllipseTool()
+    dragPlot(overlay, [180, 140], [460, 370])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Ellipse layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({ type: 'ellipse', anchors: expect.any(Array) }),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Ellipse 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Ellipse layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Ellipse 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores a one-anchor Horizontal Ray in chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseLineTool('Horizontal Ray')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 240, clientY: 190 })
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Horizontal Ray layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'horizontalRay',
+        anchors: [
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+        ],
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Horizontal Ray 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Horizontal Ray layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Horizontal Ray 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores a Vertical line with its single time anchor', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseLineTool('Vertical line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 320, clientY: 180 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Vertical line' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'verticalLine',
+        anchors: [expect.objectContaining({ time: expect.any(Number) })],
+      }),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Vertical line 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Vertical line' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Vertical line 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores a Cross line with its single time/price anchor', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseLineTool('Cross line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 320, clientY: 180 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Cross line' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'crossLine',
+        anchors: [
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+        ],
+      }),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Cross line 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Cross line' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Cross line 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores Extended line anchors in chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseLineTool('Extended line')
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 200, clientY: 160 })
+    fireEvent.pointerMove(overlay, { clientX: 430, clientY: 250 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 430, clientY: 250 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Extended line layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'extendedLine',
+        anchors: expect.any(Array),
+      }),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Extended line 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Extended line layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Extended line 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores three Parallel Channel anchors in chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseParallelChannelTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 160, clientY: 180 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 430, clientY: 280 })
+    fireEvent.pointerMove(overlay, { clientX: 350, clientY: 380 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 350, clientY: 380 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Channel layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'parallelChannel',
+        anchors: [
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+        ],
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Parallel channel 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Channel layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Parallel channel 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores a Date and Price Range with two anchors', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseDatePriceRangeTool()
+    dragPlot(overlay, [180, 145], [470, 360])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Absolute range' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'datePriceRange',
+        anchors: expect.arrayContaining([
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+        ]),
+      }),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Remove Date and Price Range 1',
+      }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Absolute range' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Date and Price Range 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores the one-anchor Anchored VWAP in chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseAnchoredVwapTool()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 250, clientY: 210 })
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Anchored VWAP layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'anchoredVwap',
+        anchors: [
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+        ],
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Anchored VWAP 1' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Anchored VWAP layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Anchored VWAP 1/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves and restores three Fibonacci Extension anchors in chart layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(30)} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save chart layout' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await chooseFibonacciExtensionTool()
+    const anchors = [
+      [160, 170],
+      [380, 290],
+      [280, 220],
+    ] as const
+    for (const [index, [clientX, clientY]] of anchors.entries()) {
+      if (index > 0) fireEvent.pointerMove(overlay, { clientX, clientY })
+      fireEvent.pointerDown(overlay, { button: 0, clientX, clientY })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      { target: { value: 'Fib extension layout' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'fibonacciExtension',
+        anchors: [
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+          expect.objectContaining({
+            time: expect.any(Number),
+            price: expect.any(Number),
+          }),
+        ],
+      }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Remove Trend-Based Fib Extension 1',
+      }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Fib extension layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', {
+        name: /Trend-Based Fib Extension 1/i,
+      }),
+    ).toBeInTheDocument()
   })
 
   it('captures controlled interval, style and indicator props', async () => {

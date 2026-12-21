@@ -14,6 +14,9 @@ const TOOLS = [
   'Cursor',
   'Trend line',
   'Fibonacci retracement',
+  'Fibonacci Fan',
+  'Fibonacci Time Zones',
+  'Trend-Based Fib Extension',
   'Patterns',
   'Prediction and measurement tools',
   'Geometric shapes',
@@ -30,7 +33,7 @@ const TOOLS = [
 ]
 
 describe('LeftToolbar', () => {
-  it('lists the sixteen tools in order and enables the first implemented set', () => {
+  it('lists the nineteen tools in order and enables implemented controls', () => {
     render(
       <LeftToolbar
         hidden={false}
@@ -43,18 +46,53 @@ describe('LeftToolbar', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(
       TOOLS,
     )
-    for (const index of [3, 4, 14]) {
+    for (const index of [17]) {
       expect(buttons[index]).toHaveAttribute('aria-disabled', 'true')
       expect(buttons[index]).toHaveAttribute('tabindex', '-1')
       expect(buttons[index]).toHaveAttribute(
         'aria-description',
-        expect.stringContaining('not available yet'),
+        'No drawing objects are available.',
       )
     }
     expect(buttons[0]).toHaveAttribute('aria-pressed', 'true')
-    for (const index of [1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+    for (const index of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
       expect(buttons[index]).not.toHaveAttribute('aria-disabled')
-    expect(buttons[15]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[18]).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('enables clear-all and invokes it when drawing objects exist', () => {
+    const onClearAll = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        hasDrawings
+        onClearAll={onClearAll}
+      />,
+    )
+    const clear = screen.getByRole('button', {
+      name: 'Remove all drawing tools',
+    })
+    expect(clear).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(clear)
+    expect(onClearAll).toHaveBeenCalledOnce()
+  })
+
+  it('opens the Patterns menu and selects Triangle pattern', async () => {
+    const onToolChange = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    await screen.findByRole('menu', { name: 'Pattern drawing tools' })
+    fireEvent.click(
+      screen.getByRole('menuitemradio', { name: 'Triangle pattern' }),
+    )
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('trianglePattern')
   })
 
   it('forwards activation of the object tree', () => {
@@ -98,6 +136,127 @@ describe('LeftToolbar', () => {
     const menu = await screen.findByRole('menu', { name: 'Icon markers' })
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Arrow' }))
     expect(onToolChange).toHaveBeenCalledExactlyOnceWith('arrowMarker')
+  })
+
+  it('opens Geometric shapes and activates Parallel Channel', async () => {
+    const onToolChange = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+    const menu = await screen.findByRole('menu', {
+      name: 'Shape drawing tools',
+    })
+    fireEvent.click(
+      within(menu).getByRole('menuitemradio', { name: 'Parallel Channel' }),
+    )
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('parallelChannel')
+  })
+
+  it('opens Extended line from the line tools menu', async () => {
+    const onToolChange = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+    const menu = await screen.findByRole('menu', { name: 'Line drawing tools' })
+    fireEvent.click(
+      within(menu).getByRole('menuitemradio', { name: 'Extended line' }),
+    )
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('extendedLine')
+  })
+
+  it('opens Vertical line from the line tools menu', async () => {
+    const onToolChange = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+    const menu = await screen.findByRole('menu', { name: 'Line drawing tools' })
+    fireEvent.click(
+      within(menu).getByRole('menuitemradio', { name: 'Vertical line' }),
+    )
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('verticalLine')
+  })
+
+  it('opens Horizontal Ray from the line tools menu', async () => {
+    const onToolChange = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+    const menu = await screen.findByRole('menu', { name: 'Line drawing tools' })
+    fireEvent.click(
+      within(menu).getByRole('menuitemradio', { name: 'Horizontal Ray' }),
+    )
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('horizontalRay')
+  })
+
+  it('opens Price range and Long/Short Position tools', async () => {
+    const onToolChange = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+    )
+    const menu = await screen.findByRole('menu', {
+      name: 'Prediction and measurement tools',
+    })
+    fireEvent.click(
+      within(menu).getByRole('menuitemradio', { name: 'Price range' }),
+    )
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('priceRange')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Date and Price Range',
+      }),
+    )
+    expect(onToolChange).toHaveBeenLastCalledWith('datePriceRange')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Anchored VWAP' }),
+    )
+    expect(onToolChange).toHaveBeenLastCalledWith('anchoredVwap')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Long position' }),
+    )
+    expect(onToolChange).toHaveBeenLastCalledWith('longPosition')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Prediction and measurement tools' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Short position' }),
+    )
+    expect(onToolChange).toHaveBeenLastCalledWith('shortPosition')
   })
 
   it('marks the active drawing tool and magnet state', () => {
@@ -211,6 +370,77 @@ describe('LeftToolbar', () => {
     ).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('activates Fibonacci Fan and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const fan = screen.getByRole('button', { name: 'Fibonacci Fan' })
+    fireEvent.click(fan)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciFan')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciFan"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(fan).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('activates Fibonacci Time Zones and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const zones = screen.getByRole('button', { name: 'Fibonacci Time Zones' })
+    fireEvent.click(zones)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciTimeZones')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciTimeZones"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(zones).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('activates Trend-Based Fib Extension and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const extension = screen.getByRole('button', {
+      name: 'Trend-Based Fib Extension',
+    })
+    fireEvent.click(extension)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciExtension')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciExtension"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(extension).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('arranges the tools in five groups separated by lines', () => {
     const { container } = render(
       <LeftToolbar hidden={false} onToggleHidden={() => {}} />,
@@ -218,7 +448,7 @@ describe('LeftToolbar', () => {
     const groups = Array.from(container.querySelectorAll('.tc-left-group'))
     expect(
       groups.map((group) => group.querySelectorAll('button').length),
-    ).toEqual([8, 2, 4, 1, 1])
+    ).toEqual([11, 2, 4, 1, 1])
     expect(groups[4]).toHaveClass('tc-left-group--last')
     expect(container.querySelectorAll('.tc-separator--row')).toHaveLength(4)
   })

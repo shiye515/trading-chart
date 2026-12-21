@@ -55,7 +55,20 @@ describe('BottomToolbar', () => {
     expect(onOpenGoTo).toHaveBeenCalledOnce()
   })
 
-  it('lists the ranges, then Go to, and the scale switches on the right', () => {
+  it('shows and activates Go to latest only when requested', () => {
+    const hidden = mount()
+    expect(
+      screen.queryByRole('button', { name: 'Go to latest bar' }),
+    ).not.toBeInTheDocument()
+    hidden.unmount()
+
+    const onGoToLatest = vi.fn()
+    mount({ showGoToLatest: true, onGoToLatest })
+    fireEvent.click(screen.getByRole('button', { name: 'Go to latest bar' }))
+    expect(onGoToLatest).toHaveBeenCalledOnce()
+  })
+
+  it('lists ranges and replay controls before the scale switches', () => {
     const { container } = mount()
     const buttons = within(container)
       .getAllByRole('button')
@@ -69,13 +82,80 @@ describe('BottomToolbar', () => {
       '5d',
       '1d',
       '',
+      'Replay',
       'UTC',
       'Regular',
       '%',
       'log',
       'auto',
     ])
-    expect(container.querySelectorAll('.tc-separator')).toHaveLength(2)
+    expect(container.querySelectorAll('.tc-separator')).toHaveLength(3)
+  })
+
+  it('disables replay without enough bars and starts bar selection when enabled', () => {
+    const onReplayStart = vi.fn()
+    mount({ replayEnabled: true, onReplayStart })
+    const replay = screen.getByRole('button', { name: 'Bar Replay' })
+    expect(replay).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(replay)
+    expect(onReplayStart).toHaveBeenCalledOnce()
+
+    cleanup()
+    mount({ replayEnabled: false })
+    expect(screen.getByRole('button', { name: 'Bar Replay' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
+  it('shows selection instructions and cancels selection', () => {
+    const onReplayCancelSelection = vi.fn()
+    mount({ replaySelecting: true, onReplayCancelSelection })
+    expect(screen.getByText('Click a bar to start replay')).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cancel replay selection' }),
+    )
+    expect(onReplayCancelSelection).toHaveBeenCalledOnce()
+  })
+
+  it('shows replay position and play, step and exit actions', () => {
+    const onReplayPlayPause = vi.fn()
+    const onReplayStep = vi.fn()
+    const onReplayExit = vi.fn()
+    mount({
+      replayActive: true,
+      replayPlaying: false,
+      replayPosition: 2,
+      replayTotal: 5,
+      onReplayPlayPause,
+      onReplayStep,
+      onReplayExit,
+    })
+    expect(screen.getByLabelText('Replay position')).toHaveTextContent('3/5')
+    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Step one bar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Exit replay' }))
+    expect(onReplayPlayPause).toHaveBeenCalledOnce()
+    expect(onReplayStep).toHaveBeenCalledOnce()
+    expect(onReplayExit).toHaveBeenCalledOnce()
+  })
+
+  it('shows supported replay speeds only while replay is active', () => {
+    const onReplaySpeedChange = vi.fn()
+    mount({ replayActive: true, replaySpeed: 1, onReplaySpeedChange })
+    const speed = screen.getByRole('combobox', { name: 'Replay speed' })
+    expect(speed).toHaveValue('1')
+    expect(
+      Array.from((speed as HTMLSelectElement).options).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual(['0.25×', '0.5×', '1×', '2×', '4×', '8×'])
+    fireEvent.change(speed, { target: { value: '2' } })
+    expect(onReplaySpeedChange).toHaveBeenCalledExactlyOnceWith(2)
+
+    cleanup()
+    mount()
+    expect(screen.queryByRole('combobox', { name: 'Replay speed' })).toBeNull()
   })
 
   it('names each range by its span and interval in the tooltip', () => {

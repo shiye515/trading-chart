@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Bar } from '../model.js'
 import { BUILTIN_INDICATORS, SMA } from './builtins.js'
 import { calculateIndicator, calculateIndicators } from './calculate.js'
-import type { IndicatorConfig, IndicatorDefinition } from './types.js'
+import type {
+  IndicatorCalculationContext,
+  IndicatorConfig,
+  IndicatorDefinition,
+} from './types.js'
 
 const bars: Bar[] = [
   { time: 60_000, open: 1, high: 2, low: 1, close: 1, volume: 10 },
@@ -41,6 +45,24 @@ describe('indicator calculation boundary', () => {
       { time: bars[0]!.time, values: { sma: null } },
       { time: bars[1]!.time, values: { sma: 2 } },
     ])
+  })
+
+  it('forwards optional calculation context and keeps two-argument definitions working', () => {
+    const context: IndicatorCalculationContext = {
+      timeZone: 'America/New_York',
+    }
+    const calculate = vi.fn((source: readonly Bar[]) =>
+      source.map((bar) => ({ time: bar.time, values: { sma: bar.close } })),
+    )
+    const definition = custom({ calculate })
+    expect(
+      calculateIndicator(definition, config('custom'), bars, context)?.points,
+    ).toHaveLength(2)
+    expect(calculate).toHaveBeenCalledExactlyOnceWith(
+      bars,
+      { period: 1 },
+      context,
+    )
   })
 
   it('rejects time or length mismatch and catches calculation errors', () => {

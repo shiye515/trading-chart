@@ -5,6 +5,7 @@ import {
 } from './registry.js'
 import type {
   IndicatorConfig,
+  IndicatorCalculationContext,
   IndicatorDefinition,
   IndicatorPoint,
 } from './types.js'
@@ -20,9 +21,10 @@ export function calculateIndicator(
   definition: IndicatorDefinition,
   config: IndicatorConfig,
   bars: readonly Bar[],
+  context?: IndicatorCalculationContext,
 ): IndicatorResult | null {
   try {
-    const points = definition.calculate(bars, config.inputs)
+    const points = definition.calculate(bars, config.inputs, context)
     if (!Array.isArray(points) || points.length !== bars.length) return null
     const valid: IndicatorPoint[] = []
     for (let index = 0; index < points.length; index++) {
@@ -53,6 +55,7 @@ export function calculateIndicators(
   bars: readonly Bar[],
   configs: readonly IndicatorConfig[],
   definitions: readonly IndicatorDefinition[],
+  context?: IndicatorCalculationContext,
 ): IndicatorResult[] {
   const catalog = normalizeIndicatorDefinitions(definitions)
   const byId = new Map(catalog.map((definition) => [definition.id, definition]))
@@ -61,7 +64,7 @@ export function calculateIndicators(
   for (const config of instances) {
     const definition = byId.get(config.definitionId)
     if (!definition) continue
-    const calculated = calculateIndicator(definition, config, bars)
+    const calculated = calculateIndicator(definition, config, bars, context)
     if (calculated) result.push(calculated)
   }
   return result

@@ -27,6 +27,174 @@ export const STYLES = `
   width: 100%;
   height: 100%;
 }
+.tc-chart-grid,
+.tc-chart-grid * {
+  box-sizing: border-box;
+}
+.tc-chart-grid {
+  position: relative;
+  display: grid;
+  grid-template-rows: 34px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--tc-frame, #f0f3fa);
+  color: var(--tc-text-color, #131722);
+  font: 12px/1 var(--tc-font-family, -apple-system, system-ui, sans-serif);
+}
+.tc-chart-grid__controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--tc-border-color, #d1d4dc);
+  background: var(--tc-background, #ffffff);
+}
+.tc-chart-grid__button {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tc-chart-grid__button:hover:not(:disabled),
+.tc-chart-grid__button[aria-pressed='true'] {
+  background: var(--tc-hover-color, rgba(128, 128, 128, 0.15));
+}
+.tc-chart-grid__button:focus-visible {
+  outline: 2px solid var(--tc-line-color, #2962ff);
+  outline-offset: 1px;
+}
+.tc-chart-grid__button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.tc-chart-grid__panes {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  gap: 0;
+  padding: 4px;
+  overflow: hidden;
+}
+.tc-chart-grid__panel {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.tc-chart-grid__panes:not([data-layout='single']) .tc-chart-grid__panel {
+  grid-template-rows: 28px minmax(0, 1fr);
+}
+.tc-chart-grid__panel-content {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.tc-chart-grid__panel-content > * {
+  width: 100%;
+  height: 100%;
+}
+.tc-chart-grid__panel-toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--tc-border-color, #d1d4dc);
+  background: var(--tc-background, #ffffff);
+}
+.tc-chart-grid__panel-action {
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--tc-border-color, #d1d4dc);
+  border-radius: 4px;
+  background: var(--tc-background, rgba(255, 255, 255, 0.94));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  color: var(--tc-text-color, #131722);
+  font: inherit;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.tc-chart-grid__panel:hover .tc-chart-grid__panel-toolbar,
+.tc-chart-grid__panel-toolbar:focus-within {
+  background: var(--tc-hover-color, rgba(128, 128, 128, 0.08));
+}
+.tc-chart-grid__panel:hover .tc-chart-grid__panel-action,
+.tc-chart-grid__panel-action:focus-visible,
+.tc-chart-grid__panel[data-focused='true'] .tc-chart-grid__panel-action {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tc-chart-grid:has(.tc-chart--dark) .tc-chart-grid__panel-action {
+  border-color: #434651;
+  background: rgba(30, 34, 45, 0.96);
+  color: #d1d4dc;
+}
+.tc-chart-grid:has(.tc-chart--dark) .tc-chart-grid__panel-toolbar {
+  border-color: #434651;
+  background: #1e222d;
+}
+.tc-chart-grid__panel-action:hover {
+  background: var(--tc-hover-color, rgba(128, 128, 128, 0.15));
+}
+.tc-chart-grid__panel-action:focus-visible {
+  outline: 2px solid var(--tc-line-color, #2962ff);
+  outline-offset: 1px;
+}
+.tc-chart-grid__separator {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+}
+.tc-chart-grid__separator--columns {
+  cursor: col-resize;
+}
+.tc-chart-grid__separator--rows {
+  cursor: row-resize;
+}
+.tc-chart-grid__separator::before {
+  display: block;
+  border-radius: 2px;
+  background: var(--tc-border-color, #d1d4dc);
+  content: '';
+}
+.tc-chart-grid__separator--columns::before {
+  width: 2px;
+  height: 100%;
+}
+.tc-chart-grid__separator--rows::before {
+  width: 100%;
+  height: 2px;
+}
+.tc-chart-grid__separator:hover::before,
+.tc-chart-grid__separator[data-dragging='true']::before,
+.tc-chart-grid__separator:focus-visible::before {
+  background: var(--tc-line-color, #2962ff);
+}
+.tc-chart-grid__separator:focus-visible {
+  outline: 2px solid var(--tc-line-color, #2962ff);
+  outline-offset: 0;
+}
 .tc-snapshot-status {
   position: absolute;
   z-index: 5;
@@ -72,6 +240,28 @@ export const STYLES = `
   display: flex;
   min-width: 0;
   align-items: center;
+}
+.tc-toolbar__replay-status {
+  padding: 0 6px;
+  color: var(--tc-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.tc-replay-speed {
+  height: 28px;
+  margin: 0 3px;
+  padding: 0 4px;
+  border: 1px solid var(--tc-border-color);
+  border-radius: 4px;
+  background: var(--tc-background);
+  color: var(--tc-text-color);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.tc-replay-speed:focus-visible {
+  outline: 1px solid var(--tc-text-color);
+  outline-offset: -1px;
 }
 .tc-chart__top {
   height: 38px;
@@ -142,6 +332,108 @@ export const STYLES = `
 .tc-chart__overlay {
   touch-action: none;
   cursor: crosshair;
+}
+.tc-chart__price-alert-announcement {
+  position: absolute;
+  z-index: 8;
+  left: 8px;
+  bottom: 8px;
+  max-width: min(420px, calc(100% - 16px));
+  padding: 6px 9px;
+  border: 1px solid var(--tc-border-color);
+  border-radius: 4px;
+  background: var(--tc-background);
+  color: var(--tc-text-color);
+  font: 12px var(--tc-font-family);
+  pointer-events: none;
+}
+.tc-chart__history-error,
+.tc-chart__connection-error,
+.tc-chart__stream-status {
+  position: absolute;
+  z-index: 9;
+  top: 8px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100% - 16px));
+  padding: 7px 10px;
+  border: 1px solid var(--tc-border-color);
+  border-radius: 4px;
+  background: var(--tc-background);
+  color: var(--tc-text-color);
+  font: 12px var(--tc-font-family);
+  transform: translateX(-50%);
+}
+.tc-chart__stream-status {
+  top: 48px;
+}
+.tc-chart__history-error button,
+.tc-chart__connection-error button,
+.tc-chart__stream-status button {
+  flex: none;
+  padding: 3px 7px;
+  border: 1px solid var(--tc-border-color);
+  border-radius: 3px;
+  background: var(--tc-surface-color);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tc-chart__history-error button:disabled,
+.tc-chart__connection-error button:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+.tc-chart__history-empty {
+  position: absolute;
+  z-index: 9;
+  top: 8px;
+  left: 50%;
+  max-width: min(420px, calc(100% - 16px));
+  padding: 7px 10px;
+  border: 1px solid var(--tc-border-color);
+  border-radius: 4px;
+  background: var(--tc-background);
+  color: var(--tc-text-color);
+  font: 12px var(--tc-font-family);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.tc-indicator-pane-separator {
+  position: absolute;
+  z-index: 4;
+  height: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: row-resize;
+  touch-action: none;
+}
+.tc-indicator-pane-separator::before {
+  position: absolute;
+  top: 3px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--tc-border-color);
+  content: '';
+  opacity: 0;
+}
+.tc-indicator-pane-separator:hover::before,
+.tc-indicator-pane-separator[data-dragging='true']::before,
+.tc-indicator-pane-separator:focus-visible::before {
+  height: 2px;
+  top: 2px;
+  background: var(--tc-axis-minor-color);
+  opacity: 1;
+}
+.tc-indicator-pane-separator:focus-visible {
+  outline: 1px solid var(--tc-text-color);
+  outline-offset: 1px;
 }
 .tc-price-scale {
   position: absolute;
@@ -410,6 +702,17 @@ export const STYLES = `
 }
 .tc-comparison-legend__value {
   font-variant-numeric: tabular-nums;
+}
+.tc-comparison-legend__stream-status,
+.tc-comparison-legend__error-status {
+  color: var(--tc-muted-text-color);
+  font-size: 11px;
+}
+.tc-comparison-legend__row .tc-comparison-legend__retry {
+  min-height: 22px;
+  margin-left: 0;
+  padding: 0 5px;
+  border: 1px solid var(--tc-border-color);
 }
 .tc-comparison-legend__row button {
   min-height: 22px;

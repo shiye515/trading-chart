@@ -42,6 +42,7 @@ export interface LegendProps {
   onIntervalSelect: (interval: Interval) => void
   intervalDisabled: boolean
   variables: ThemeVariables
+  pricePrecision?: number
   showOHLC?: boolean
   showChange?: boolean
   showVolume?: boolean
@@ -53,8 +54,8 @@ const lastValues = (bars: readonly Bar[]): LegendValues => ({
   previousClose: bars.length > 1 ? bars[bars.length - 2].close : null,
 })
 
-const price = (value: number | undefined): string =>
-  value === undefined ? NO_VALUE : formatValue(value)
+const price = (value: number | undefined, precision?: number): string =>
+  value === undefined ? NO_VALUE : formatValue(value, precision)
 
 /**
  * Values of a bar and of the one before it, in the top-left corner of the
@@ -71,6 +72,7 @@ export const Legend = forwardRef<LegendHandle, LegendProps>(function Legend(
     onIntervalSelect,
     intervalDisabled,
     variables,
+    pricePrecision,
     showOHLC = true,
     showChange = true,
     showVolume = true,
@@ -140,37 +142,47 @@ export const Legend = forwardRef<LegendHandle, LegendProps>(function Legend(
         {showOHLC && (
           <div className="tc-legend__field tc-legend__field--open">
             <span className="tc-legend__label">O</span>
-            <span className="tc-legend__value">{price(bar?.open)}</span>
+            <span className="tc-legend__value">
+              {price(bar?.open, pricePrecision)}
+            </span>
           </div>
         )}
         {showOHLC && (
           <div className="tc-legend__field tc-legend__field--high">
             <span className="tc-legend__label">H</span>
-            <span className="tc-legend__value">{price(bar?.high)}</span>
+            <span className="tc-legend__value">
+              {price(bar?.high, pricePrecision)}
+            </span>
           </div>
         )}
         {showOHLC && (
           <div className="tc-legend__field tc-legend__field--low">
             <span className="tc-legend__label">L</span>
-            <span className="tc-legend__value">{price(bar?.low)}</span>
+            <span className="tc-legend__value">
+              {price(bar?.low, pricePrecision)}
+            </span>
           </div>
         )}
         {showOHLC && (
           <div className="tc-legend__field tc-legend__field--close">
             <span className="tc-legend__label">C</span>
-            <span className="tc-legend__value">{price(bar?.close)}</span>
+            <span className="tc-legend__value">
+              {price(bar?.close, pricePrecision)}
+            </span>
           </div>
         )}
         {!showOHLC && (
           <div className="tc-legend__field tc-legend__field--compact-close">
             <span className="tc-legend__label">C</span>
-            <span className="tc-legend__value">{price(bar?.close)}</span>
+            <span className="tc-legend__value">
+              {price(bar?.close, pricePrecision)}
+            </span>
           </div>
         )}
         {showChange && (
           <span className="tc-legend__value">
             {change != null && percent != null
-              ? formatChange(change, percent)
+              ? formatChange(change, percent, pricePrecision)
               : NO_VALUE}
           </span>
         )}

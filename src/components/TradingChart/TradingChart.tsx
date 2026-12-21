@@ -6,12 +6,15 @@ import {
   useMemo,
   useRef,
   useState,
+  useContext,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from 'react'
 import { CHART_LAYOUT } from './defaults.js'
+import { formatValue, pricePrecisionFromTickSize } from './format.js'
 import type { Datafeed } from './datafeed.js'
 import type { SymbolSearchResult } from './datafeed.js'
 import { BUILTIN_INDICATORS } from './indicators/builtins.js'
@@ -35,7 +38,7 @@ import type {
   DrawingState,
   DrawingType,
 } from './drawings/types.js'
-import { isIconMarkerType } from './drawings/types.js'
+import { isIconMarkerType, isPositionDrawingType } from './drawings/types.js'
 import { createDefaultFibonacciLevels } from './drawings/fibonacci.js'
 import {
   createDrawingHistory,
@@ -44,7 +47,12 @@ import {
   undoDrawingHistory,
 } from './drawings/history.js'
 import { pointerToDrawingAnchor } from './drawings/coordinates.js'
+import { doubleTopBottomKind } from './drawings/doubleTopBottom.js'
+import { isElliottCorrectionWaveTimeOrderValid } from './drawings/elliottCorrectionWave.js'
+import { isElliottImpulseWaveTimeOrderValid } from './drawings/elliottImpulseWave.js'
 import { hitTestDrawing } from './drawings/hitTest.js'
+import { calculatePositionMetrics } from './drawings/positionMetrics.js'
+import { snapAnchoredVwapAnchor } from './drawings/anchoredVwap.js'
 import type { DrawingPreview } from './drawings/renderer.js'
 import type { MeasurementState } from './measurement.js'
 import { zoomSelectionResult } from './zoomSelection.js'
@@ -56,7 +64,10 @@ import {
   useDatafeed,
   type PreparedFeedSymbol,
 } from './useDatafeed.js'
-import type { ComparisonSeries } from './comparison.js'
+import {
+  comparisonSeriesThroughTime,
+  type ComparisonSeries,
+} from './comparison.js'
 import { useMarks, type MarkWindow } from './useMarks.js'
 import {
   createLayoutId,
@@ -78,6 +89,10 @@ import {
   supportsCanvasSnapshot,
   supportsClipboardImage,
 } from './snapshot.js'
+import {
+  createChartDataFilename,
+  downloadChartDataCsv,
+} from './chartDataExport.js'
 import {
   createQuickSearchCommands,
   type QuickSearchCommand,
@@ -108,13 +123,14 @@ import {
   panViewport,
   viewportForTimeRange,
   viewportAfterUpdate,
-  visibleTimeRange,
+  visibleTimeRange as getVisibleTimeRange,
   zoomViewport,
   type Bar,
+  type TimeRange,
   type ViewportState,
 } from './model.js'
 import {
-  computeGeometry,
+  computeGeometry as computeGeometryBase,
   createViewportBounds,
   getPriceScaleInfo,
   prepareScene,
@@ -123,15 +139,45 @@ import {
 } from './renderer.js'
 import {
   indexAtX,
+  barCentreX,
+  visibleIndexRange,
   DEFAULT_PRICE_SCALE,
   dragPriceRange,
+  isPriceRangeCompatible,
+  type PriceRange,
   type PriceScaleState,
 } from './scale.js'
-import { CHART_STYLES, heikinAshi, type ChartStyle } from './seriesStyles.js'
+import {
+  CHART_STYLES,
+  heikinAshi,
+  kagiBars,
+  kagiPath,
+  lineBreak,
+  rangeBars,
+  pointAndFigureSeries,
+  renko,
+  type ChartStyle,
+  type KagiPathPoint,
+  type PointAndFigureSeries,
+} from './seriesStyles.js'
 import { ensureStyles } from './styles.js'
+import { TradingChartGridPanelContext } from './TradingChartGridPanelContext.js'
+import { syncedCrosshairXAtTime } from './gridCrosshairSync.js'
+import {
+  layoutIndicatorPanes,
+  PANE_GAP,
+  PANE_MAX_HEIGHT,
+  PANE_MIN_HEIGHT,
+  resizeIndicatorPaneHeights,
+} from './indicators/layout.js'
 import { createSyntheticBars } from './synthetic.js'
 import { resolveTheme, themeVariables, type ChartThemeId } from './theme.js'
 import { useFullscreen } from './useFullscreen.js'
+import {
+  DEFAULT_REPLAY_SPEED,
+  replayDelayMs,
+  type ReplaySpeed,
+} from './replaySpeed.js'
 import { BottomToolbar } from './ui/BottomToolbar.js'
 import { LeftToolbar } from './ui/LeftToolbar.js'
 import { PriceScaleMenu } from './ui/PriceScaleMenu.js'
@@ -153,11 +199,56 @@ import { TimezoneDialog } from './ui/TimezoneDialog.js'
 import { MarkOverlay, type MarkOverlayHandle } from './ui/MarkOverlay.js'
 import { SaveLayoutDialog } from './ui/SaveLayoutDialog.js'
 import { ChartLayoutsDialog } from './ui/ChartLayoutsDialog.js'
+import { ChartContextMenu } from './ui/ChartContextMenu.js'
+import { PriceAlertsDialog } from './ui/PriceAlertsDialog.js'
+import {
+  advancePriceAlerts,
+  createPriceAlert,
+  type PriceAlert,
+  type PriceAlertDirection,
+} from './priceAlerts.js'
 import {
   IndicatorLegend,
   IndicatorSettingsDialog,
   type IndicatorLegendHandle,
 } from './ui/IndicatorLegend.js'
+
+type MultiAnchorDrawingType = Extract<
+  DrawingType,
+  | 'parallelChannel'
+  | 'pitchfork'
+  | 'fibonacciExtension'
+  | 'fixedRangeVolumeProfile'
+  | 'trianglePattern'
+  | 'headAndShouldersPattern'
+  | 'doubleTopBottomPattern'
+  | 'elliottImpulseWave'
+  | 'elliottCorrectionWave'
+>
+
+function isMultiAnchorDrawingType(
+  type: string,
+): type is MultiAnchorDrawingType {
+  return (
+    type === 'parallelChannel' ||
+    type === 'pitchfork' ||
+    type === 'fibonacciExtension' ||
+    type === 'fixedRangeVolumeProfile' ||
+    type === 'trianglePattern' ||
+    type === 'headAndShouldersPattern' ||
+    type === 'doubleTopBottomPattern' ||
+    type === 'elliottImpulseWave' ||
+    type === 'elliottCorrectionWave'
+  )
+}
+
+function multiAnchorCount(type: MultiAnchorDrawingType): number {
+  if (type === 'fixedRangeVolumeProfile') return 2
+  if (type === 'headAndShouldersPattern') return 5
+  if (type === 'elliottImpulseWave') return 6
+  if (type === 'elliottCorrectionWave') return 4
+  return 3
+}
 
 function rangeViewport(
   id: RangeTabId,
@@ -189,6 +280,17 @@ function nextIndicatorInstanceId(
   return id
 }
 
+function sourceIndexAtOrBefore(bars: readonly Bar[], time: number): number {
+  let low = 0
+  let high = bars.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (bars[middle]!.time <= time) low = middle + 1
+    else high = middle
+  }
+  return Math.max(0, low - 1)
+}
+
 export interface TradingChartProps {
   /**
    * Bars to render, strictly ascending in time. When omitted the chart shows
@@ -206,16 +308,28 @@ export interface TradingChartProps {
   defaultChartStyle?: ChartStyle
   /** Controls the price series style. */
   chartStyle?: ChartStyle
+  /** Kagi reversal percentage, from 0.1 to 50; defaults to 1. */
+  kagiReversalPercent?: number
+  /** Point & Figure box size as a percentage of the first valid close. */
+  pointAndFigureBoxSizePercent?: number
+  /** Point & Figure reversal column size in boxes; defaults to 3. */
+  pointAndFigureReversalBoxes?: number
+  /** Range bar size as a percentage of the first valid close; defaults to 1. */
+  rangeBarSizePercent?: number
   /** Reports a style selection in either mode. */
   onChartStyleChange?: (style: ChartStyle) => void
   /** Ticker of the instrument, shown in the toolbar; `DEMO` when omitted. */
   symbol?: string
+  /** Reports symbol requests; together with `symbol` makes selection controlled. */
+  onSymbolChange?: (symbol: string) => void
   /** Name shown in the legend; `Demo` when omitted. */
   symbolDescription?: string
   /** Exchange or data source named in the legend; `Synthetic` when omitted. */
   exchange?: string
   /** Interval the chart starts with when `interval` is not passed. */
   defaultInterval?: Interval
+  /** Number of latest bars shown by default, from 1 to 6000; defaults to 650. */
+  defaultVisibleBars?: number
   /**
    * The current interval, making the chart controlled. Together with
    * `onIntervalChange` this also enables the interval controls while custom
@@ -224,6 +338,24 @@ export interface TradingChartProps {
   interval?: Interval
   /** Called with the interval the user picked, when the chart is controlled. */
   onIntervalChange?: (interval: Interval) => void
+  /** Controls the visible UTC time window when supplied. */
+  visibleTimeRange?: TimeRange
+  /** Reports local pan/zoom requests, or requests for a controlled range. */
+  onVisibleTimeRangeChange?: (range: TimeRange) => void
+  /** Reports the bar and raw price under the local or synchronized crosshair. */
+  onCrosshairMove?: (event: CrosshairMoveEvent | null) => void
+  /** Stroke color for local and synchronized crosshair guides; omitted uses the theme. */
+  crosshairColor?: string
+  /** Crosshair guide stroke pattern; dashed when omitted. */
+  crosshairLineStyle?: 'solid' | 'dashed' | 'dotted'
+  /** Reports a completed Cursor-mode click on a loaded bar. */
+  onBarClick?: (event: BarClickEvent) => void
+  /** Reports each local price-alert crossing once. */
+  onPriceAlert?: (event: PriceAlertEvent) => void
+  /** Optional generic text watermark centred inside the price plot. */
+  watermark?: string
+  /** Overrides displayed price decimals from 0 to 10; omitted uses automatic precision. */
+  pricePrecision?: number
   /** Custom synchronous indicator definitions; built-ins are included by default. */
   indicatorDefinitions?: readonly IndicatorDefinition[]
   /** Controlled active indicator instances. */
@@ -238,6 +370,33 @@ export interface TradingChartProps {
   layoutStorage?: LayoutStorage | null
 }
 
+/** Crosshair data at one primary bar; `price` is null for vertical-only guides. */
+export interface CrosshairMoveEvent {
+  time: number
+  bar: Bar
+  price: number | null
+}
+
+function resolveDefaultVisibleBars(value: number | undefined): number {
+  return Number.isInteger(value) &&
+    value !== undefined &&
+    value >= 1 &&
+    value <= 6_000
+    ? value
+    : DEFAULT_VISIBLE_BARS
+}
+
+export type BarClickEvent = CrosshairMoveEvent
+
+export interface PriceAlertEvent {
+  alertId: string
+  symbol: string
+  price: number
+  direction: 'up' | 'down' | 'either'
+  time: number
+  bar: Bar
+}
+
 interface EngineState {
   axisDrag: {
     startY: number
@@ -248,6 +407,14 @@ interface EngineState {
   crosshair: { x: number; y: number } | null
   /** Client x of the previous pointer move while dragging, null when not dragging. */
   dragClientX: number | null
+}
+
+interface IndicatorPaneResizeState {
+  separatorIndex: number
+  startY: number
+  heights: readonly number[]
+  baseRatios: readonly number[]
+  totalPlotHeight: number
 }
 
 interface DrawingDrag {
@@ -321,13 +488,28 @@ export function TradingChart({
   theme = 'light',
   defaultChartStyle = 'candles',
   chartStyle,
+  kagiReversalPercent,
+  pointAndFigureBoxSizePercent,
+  pointAndFigureReversalBoxes,
+  rangeBarSizePercent,
   onChartStyleChange,
-  symbol = 'DEMO',
+  symbol: symbolProp,
+  onSymbolChange,
   symbolDescription,
   exchange,
   defaultInterval = DEFAULT_INTERVAL,
+  defaultVisibleBars,
   interval,
   onIntervalChange,
+  visibleTimeRange,
+  onVisibleTimeRangeChange,
+  onCrosshairMove,
+  crosshairColor,
+  crosshairLineStyle,
+  onBarClick,
+  onPriceAlert,
+  watermark,
+  pricePrecision,
   indicatorDefinitions,
   indicators,
   defaultIndicators,
@@ -337,6 +519,25 @@ export function TradingChart({
 }: TradingChartProps = {}): ReactElement {
   // The stylesheet has to be in place before the shell is painted.
   useInsertionEffect(ensureStyles, [])
+  const gridPanelContext = useContext(TradingChartGridPanelContext)
+  const symbol = symbolProp ?? 'DEMO'
+  const symbolIsControlled =
+    symbolProp !== undefined && onSymbolChange !== undefined
+  const visibleTimeRangeIsControlled = visibleTimeRange !== undefined
+  const [effectiveDefaultVisibleBars] = useState(() =>
+    resolveDefaultVisibleBars(defaultVisibleBars),
+  )
+  const [indicatorPaneHeightRatios, setIndicatorPaneHeightRatios] = useState<
+    readonly number[] | undefined
+  >(undefined)
+  const [activePaneSeparator, setActivePaneSeparator] = useState<number | null>(
+    null,
+  )
+  const [plotSize, setPlotSize] = useState<{
+    width: number
+    height: number
+  } | null>(null)
+  const [showGoToLatest, setShowGoToLatest] = useState(false)
 
   const rootRef = useRef<HTMLDivElement | null>(null)
   const plotRef = useRef<HTMLDivElement | null>(null)
@@ -354,8 +555,13 @@ export function TradingChart({
   const legendRef = useRef<LegendHandle | null>(null)
   const comparisonLegendRef = useRef<ComparisonLegendHandle | null>(null)
   const indicatorLegendRef = useRef<IndicatorLegendHandle | null>(null)
+  const paneResizeRef = useRef<IndicatorPaneResizeState | null>(null)
   const indicatorSettingsTriggerRef = useRef<HTMLElement | null>(null)
   const drawingPreviewRef = useRef<DrawingPreview | null>(null)
+  const multiAnchorDrawingRef = useRef<{
+    type: MultiAnchorDrawingType
+    anchors: DrawingAnchor[]
+  } | null>(null)
   const measurementRef = useRef<MeasurementState | null>(null)
   const drawingSceneRef = useRef<ReturnType<typeof prepareScene>>(null)
   const comparisonSeriesRef = useRef<readonly ComparisonSeries[]>([])
@@ -380,6 +586,22 @@ export function TradingChart({
     crosshair: null,
     dragClientX: null,
   })
+  const controlledVisibleViewportRef = useRef<ViewportState | null>(null)
+  const lastVisibleTimeRangeRef = useRef<TimeRange | null>(null)
+  const lastCrosshairMoveRef = useRef<CrosshairMoveEvent | null | undefined>(
+    undefined,
+  )
+  const barClickCandidateRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    moved: boolean
+    eligible: boolean
+  } | null>(null)
+  const syncedCrosshairTimeRef = useRef<number | null>(null)
+  const intervalFromGridRef = useRef<(interval: Interval) => void>(() => {})
+  const timeRangeFromGridRef = useRef<(range: TimeRange) => void>(() => {})
+  const scheduleRef = useRef<() => void>(() => {})
   const frameRef = useRef<number | null>(null)
   // The series the engine has already applied a view for.
   const appliedRef = useRef<{
@@ -400,11 +622,22 @@ export function TradingChart({
   const variables = useMemo(() => themeVariables(chartTheme), [chartTheme])
 
   const [internalInterval, setInternalInterval] = useState(defaultInterval)
+  const [replayIndex, setReplayIndex] = useState<number | null>(null)
+  const [replaySelecting, setReplaySelecting] = useState(false)
+  const [replayPlaying, setReplayPlaying] = useState(false)
+  const [replaySpeed, setReplaySpeed] =
+    useState<ReplaySpeed>(DEFAULT_REPLAY_SPEED)
+  const [replaySessionKey, setReplaySessionKey] = useState<object | null>(null)
+  const replayViewportRef = useRef<ViewportState | null>(null)
   const [symbolState, setSymbolState] = useState({
     prop: symbol,
     value: symbol,
   })
-  const currentSymbol = symbolState.prop === symbol ? symbolState.value : symbol
+  const currentSymbol = symbolIsControlled
+    ? symbol
+    : symbolState.prop === symbol
+      ? symbolState.value
+      : symbol
   const feed = data === undefined ? datafeed : undefined
   const query = feed ? currentSymbol : ''
   const source = useMemo(
@@ -412,9 +645,14 @@ export function TradingChart({
     [feed, query, data, currentSymbol],
   )
   const selectSymbol = useCallback(
-    (result: SymbolSearchResult) =>
-      setSymbolState({ prop: symbol, value: result.symbol }),
-    [symbol],
+    (result: SymbolSearchResult) => {
+      if (!symbolIsControlled)
+        setSymbolState({ prop: symbol, value: result.symbol })
+      onSymbolChange?.(result.symbol)
+      if (gridPanelContext?.syncSymbol)
+        gridPanelContext.publishSymbol(result.symbol)
+    },
+    [gridPanelContext, onSymbolChange, symbol, symbolIsControlled],
   )
   const [activeRange, setActiveRange] = useState<{
     id: RangeTabId
@@ -428,6 +666,15 @@ export function TradingChart({
       : null
   const [leftHidden, setLeftHidden] = useState(false)
   const [activeDialog, setActiveDialog] = useState<ChartDialogId>(null)
+  const [priceAlerts, setPriceAlerts] = useState<readonly PriceAlert[]>([])
+  const priceAlertsRef = useRef<readonly PriceAlert[]>([])
+  const [pendingPriceAlert, setPendingPriceAlert] = useState<number | null>(
+    null,
+  )
+  const [priceAlertAnnouncement, setPriceAlertAnnouncement] = useState('')
+  const priceAlertIdRef = useRef(0)
+  const priceAlertSourceRef = useRef<typeof source | null>(null)
+  const replayAlertSuspendedRef = useRef(false)
   const [pendingTextAnchor, setPendingTextAnchor] =
     useState<DrawingAnchor | null>(null)
   const [comparisonSymbols, setComparisonSymbols] = useState<readonly string[]>(
@@ -474,6 +721,10 @@ export function TradingChart({
   const [showOHLC, setShowOHLC] = useState(true)
   const [showChange, setShowChange] = useState(true)
   const [showVolume, setShowVolume] = useState(true)
+  const [showVolumeOverlay, setShowVolumeOverlay] = useState(true)
+  const [showHorizontalGrid, setShowHorizontalGrid] = useState(true)
+  const [showVerticalGrid, setShowVerticalGrid] = useState(true)
+  const [showLastPriceLine, setShowLastPriceLine] = useState(true)
   const [touchTracking, setTouchTracking] = useState(false)
   const [snapshotCapabilities, setSnapshotCapabilities] = useState({
     canvas: false,
@@ -592,26 +843,22 @@ export function TradingChart({
   const [rangeRequest, setRangeRequest] = useState(0)
   const fullscreen = useFullscreen(rootRef)
   const currentInterval = interval ?? internalInterval
-  const quickSearchCommands = useMemo(
-    () =>
-      createQuickSearchCommands({
-        hasDrawings: drawingState.objects.length > 0,
-        layoutStorage: effectiveLayoutStorage !== null,
-        fullscreen: fullscreen.supported,
-        snapshot: snapshotCapabilities.canvas,
-        clipboardImage: snapshotCapabilities.clipboard,
-      }),
-    [
-      drawingState.objects.length,
-      effectiveLayoutStorage,
-      fullscreen.supported,
-      snapshotCapabilities,
-    ],
+  const replayKey = useMemo(
+    () => ({ source, interval: currentInterval }),
+    [source, currentInterval],
   )
-  const openQuickSearch = useCallback((returnFocus: HTMLElement | null) => {
-    quickSearchReturnRef.current = returnFocus ?? quickSearchTriggerRef.current
-    setActiveDialog('quickSearch')
-  }, [])
+  const replayContextActive = replaySessionKey === replayKey
+  const activeReplayIndex = replayContextActive ? replayIndex : null
+  const activeReplaySelecting = replayContextActive && replaySelecting
+  const activeReplayPlaying = replayContextActive && replayPlaying
+  const openQuickSearch = useCallback(
+    (returnFocus: HTMLElement | null) => {
+      quickSearchReturnRef.current =
+        returnFocus ?? quickSearchTriggerRef.current
+      setActiveDialog('quickSearch')
+    },
+    [setActiveDialog],
+  )
   const performSnapshot = useCallback(
     async (action: 'download' | 'copy') => {
       setSnapshotFeedback(null)
@@ -675,7 +922,22 @@ export function TradingChart({
     historyFrom,
     sessionMode,
     preparedFeedSymbol,
+    effectiveDefaultVisibleBars,
   )
+  const symbolPricePrecision = feedData.info
+    ? (pricePrecisionFromTickSize(
+        feedData.info.minMove,
+        feedData.info.priceScale,
+      ) ?? undefined)
+    : undefined
+  const validExplicitPricePrecision =
+    Number.isInteger(pricePrecision) &&
+    pricePrecision !== undefined &&
+    pricePrecision >= 0 &&
+    pricePrecision <= 10
+  const effectivePricePrecision = validExplicitPricePrecision
+    ? pricePrecision
+    : symbolPricePrecision
   const comparisonData = useComparisonDatafeeds(
     feed,
     comparisonSymbols,
@@ -719,6 +981,12 @@ export function TradingChart({
             : snapshot?.info
               ? 'ready'
               : 'unavailable',
+          streamStatus: snapshot?.streamStatus ?? null,
+          onRetry: snapshot?.retryStream,
+          connectionError: snapshot?.connectionError ?? null,
+          historyError: snapshot?.historyError ?? null,
+          onRetryConnection: snapshot?.retryConnection,
+          onRetryHistory: snapshot?.retryHistory,
         }
       }),
     [comparisonData, comparisonPalette, comparisonSymbols],
@@ -739,7 +1007,7 @@ export function TradingChart({
     sessionSchedule?.kind === 'segments' &&
     !!exchangeTimeZone &&
     isValidTimeZone(exchangeTimeZone)
-  const pendingWindow = useRef<ReturnType<typeof visibleTimeRange>>(null)
+  const pendingWindow = useRef<ReturnType<typeof getVisibleTimeRange>>(null)
   const loadMore = feedData.loadMore
   const [internalStyle, setInternalStyle] = useState(defaultChartStyle)
   const currentStyle = chartStyle ?? internalStyle
@@ -822,7 +1090,13 @@ export function TradingChart({
         setSelectedIndicatorId(null)
       }
     },
-    [activeIndicatorConfigs, selectedIndicatorId, setIndicatorConfigs],
+    [
+      activeIndicatorConfigs,
+      selectedIndicatorId,
+      setActiveDialog,
+      setIndicatorConfigs,
+      setSelectedIndicatorId,
+    ],
   )
   const updateIndicatorInputs = useCallback(
     (instanceId: string, inputs: Record<string, number>) => {
@@ -897,6 +1171,11 @@ export function TradingChart({
   const [axisMenu, setAxisMenu] = useState<{ x: number; y: number } | null>(
     null,
   )
+  const [chartContextMenu, setChartContextMenu] = useState<{
+    x: number
+    y: number
+    price: number | null
+  } | null>(null)
   const [timeAxisMenu, setTimeAxisMenu] = useState<{
     x: number
     y: number
@@ -925,6 +1204,170 @@ export function TradingChart({
     }
     return data
   }, [data, currentInterval, feed, feedData.bars])
+  const replayBars = useMemo(
+    () =>
+      activeReplayIndex === null
+        ? bars
+        : bars.slice(
+            0,
+            Math.max(0, Math.min(activeReplayIndex, bars.length - 1)) + 1,
+          ),
+    [bars, activeReplayIndex],
+  )
+  const currentKagiPath = useMemo(
+    () =>
+      currentStyle === 'kagi'
+        ? kagiPath(replayBars, kagiReversalPercent)
+        : undefined,
+    [currentStyle, kagiReversalPercent, replayBars],
+  )
+  const currentPointAndFigure = useMemo(
+    () =>
+      currentStyle === 'pointAndFigure'
+        ? pointAndFigureSeries(
+            replayBars,
+            pointAndFigureBoxSizePercent,
+            pointAndFigureReversalBoxes,
+          )
+        : undefined,
+    [
+      currentStyle,
+      pointAndFigureBoxSizePercent,
+      pointAndFigureReversalBoxes,
+      replayBars,
+    ],
+  )
+  const currentRangeBars = useMemo(
+    () =>
+      currentStyle === 'range'
+        ? rangeBars(replayBars, rangeBarSizePercent)
+        : undefined,
+    [currentStyle, rangeBarSizePercent, replayBars],
+  )
+  useEffect(() => {
+    const priorSource = priceAlertSourceRef.current
+    const nextSource = source
+    if (!priorSource) {
+      priceAlertSourceRef.current = nextSource
+      return
+    }
+    if (priorSource !== nextSource) {
+      priceAlertSourceRef.current = nextSource
+      priceAlertsRef.current = []
+      setPriceAlerts([])
+      setPriceAlertAnnouncement('')
+      replayAlertSuspendedRef.current = false
+      scheduleRef.current()
+      return
+    }
+    const latest = bars.at(-1)
+    if (!latest || !Number.isFinite(latest.close)) return
+    if (activeReplayIndex !== null || activeReplaySelecting) {
+      replayAlertSuspendedRef.current = true
+      return
+    }
+    if (replayAlertSuspendedRef.current) {
+      replayAlertSuspendedRef.current = false
+      const resumed = priceAlertsRef.current.map((alert) =>
+        alert.status === 'active'
+          ? { ...alert, previousClose: latest.close }
+          : alert,
+      )
+      priceAlertsRef.current = resumed
+      setPriceAlerts(resumed)
+      return
+    }
+    const update = advancePriceAlerts(
+      priceAlertsRef.current,
+      latest.close,
+      latest.time,
+    )
+    const changed = update.alerts.some((alert, index) => {
+      const previous = priceAlertsRef.current[index]
+      return (
+        alert.status !== previous?.status ||
+        alert.previousClose !== previous?.previousClose
+      )
+    })
+    if (!changed) return
+    priceAlertsRef.current = update.alerts
+    setPriceAlerts(update.alerts)
+    scheduleRef.current()
+    if (update.triggered.length > 0) {
+      setPriceAlertAnnouncement(
+        update.triggered
+          .map(
+            (alert) =>
+              `${currentSymbol} price alert ${formatValue(alert.price, effectivePricePrecision)} crossed ${alert.direction === 'up' ? 'up' : alert.direction === 'down' ? 'down' : 'in either direction'}`,
+          )
+          .join('. '),
+      )
+      for (const alert of update.triggered)
+        onPriceAlert?.({
+          alertId: alert.id,
+          symbol: currentSymbol,
+          price: alert.price,
+          direction: alert.direction,
+          time: latest.time,
+          bar: latest,
+        })
+    }
+  }, [
+    activeReplayIndex,
+    activeReplaySelecting,
+    bars,
+    currentSymbol,
+    effectivePricePrecision,
+    onPriceAlert,
+    source,
+  ])
+  const quickSearchCommands = useMemo(
+    () =>
+      createQuickSearchCommands({
+        hasDrawings: drawingState.objects.length > 0,
+        layoutStorage: effectiveLayoutStorage !== null,
+        fullscreen: fullscreen.supported,
+        snapshot: snapshotCapabilities.canvas,
+        clipboardImage: snapshotCapabilities.clipboard,
+        hasChartData: replayBars.length > 0,
+      }),
+    [
+      drawingState.objects.length,
+      effectiveLayoutStorage,
+      fullscreen.supported,
+      replayBars.length,
+      snapshotCapabilities,
+    ],
+  )
+  const performDataExport = useCallback(() => {
+    try {
+      downloadChartDataCsv(
+        replayBars,
+        createChartDataFilename(currentSymbol, currentInterval),
+      )
+      setSnapshotFeedback({
+        kind: 'success',
+        message: 'Chart data downloaded.',
+      })
+    } catch (error) {
+      setSnapshotFeedback({
+        kind: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Could not export chart data.',
+      })
+    }
+  }, [currentInterval, currentSymbol, replayBars])
+  const replayTime =
+    activeReplayIndex === null ? null : (bars[activeReplayIndex]?.time ?? null)
+  const displayComparisonSeries = useMemo(
+    () =>
+      replayTime === null
+        ? comparisonSeries
+        : comparisonSeriesThroughTime(comparisonSeries, replayTime),
+    [comparisonSeries, replayTime],
+  )
   const marks = useMarks(
     feed,
     feedData.info,
@@ -950,9 +1393,14 @@ export function TradingChart({
       showOHLC,
       showChange,
       showVolume,
+      showVolumeOverlay,
+      showHorizontalGrid,
+      showVerticalGrid,
+      showLastPriceLine,
       indicators: activeIndicatorConfigs,
       drawings: drawingState.objects,
       comparisonSymbols,
+      indicatorPaneHeightRatios,
     }),
     [
       activeIndicatorConfigs,
@@ -962,12 +1410,17 @@ export function TradingChart({
       currentTheme,
       comparisonSymbols,
       drawingState.objects,
+      indicatorPaneHeightRatios,
       priceScale,
       selectedTimeZone,
       sessionMode,
       showChange,
       showOHLC,
       showVolume,
+      showVolumeOverlay,
+      showHorizontalGrid,
+      showVerticalGrid,
+      showLastPriceLine,
     ],
   )
   const saveCurrentLayout = useCallback(
@@ -985,10 +1438,15 @@ export function TradingChart({
     },
     [activeLayout, captureLayoutState, effectiveLayoutStorage],
   )
-  const loadLayoutRecord = useCallback(
-    async (record: ChartLayoutRecord) => {
-      const generation = ++layoutLoadGenerationRef.current
-      const layout = parseLayoutState(record.content)
+  const prepareLayoutRestore = useCallback(
+    async (content: string) => {
+      const layout = parseLayoutState(content)
+      if (symbolIsControlled && layout.symbol !== currentSymbol) {
+        onSymbolChange?.(layout.symbol)
+        throw new Error(
+          'Update the controlled symbol prop and retry restoring this layout.',
+        )
+      }
       let prepared: PreparedFeedSymbol | null = null
       if (feed) {
         const configuration = feedData.configuration
@@ -998,31 +1456,39 @@ export function TradingChart({
           feedData.info?.symbol === layout.symbol
             ? feedData.info
             : await feed.resolveSymbol(layout.symbol)
-        if (generation !== layoutLoadGenerationRef.current) return
         if (info.symbol !== layout.symbol)
           throw new Error('The datafeed resolved a different symbol.')
         prepared = { feed, symbol: layout.symbol, info, configuration }
       }
-      if (generation !== layoutLoadGenerationRef.current) return
 
-      if (interval === undefined) setInternalInterval(layout.interval)
-      else onIntervalChange?.(layout.interval)
-      selectStyle(layout.chartStyle)
-      if (indicators === undefined)
-        setInternalIndicators(
-          normalizeIndicatorConfig(layout.indicators, definitions),
-        )
-      else onIndicatorsChange?.(layout.indicators)
-      setSymbolState({ prop: symbol, value: layout.symbol })
-      setThemeOverride({ prop: theme, value: layout.theme })
-      setTimezoneSelection(layout.displayTimeZone)
-      setSessionMode(layout.sessionMode)
-      setShowOHLC(layout.showOHLC)
-      setShowChange(layout.showChange)
-      setShowVolume(layout.showVolume)
-      setPreparedFeedSymbol(prepared)
-      setPendingLayoutRestore({ generation, state: layout })
-      setActiveLayout({ id: record.id, name: record.name })
+      return () => {
+        const generation = ++layoutLoadGenerationRef.current
+        if (interval === undefined) setInternalInterval(layout.interval)
+        else onIntervalChange?.(layout.interval)
+        selectStyle(layout.chartStyle)
+        if (indicators === undefined)
+          setInternalIndicators(
+            normalizeIndicatorConfig(layout.indicators, definitions),
+          )
+        else onIndicatorsChange?.(layout.indicators)
+        if (!symbolIsControlled) {
+          setSymbolState({ prop: symbol, value: layout.symbol })
+          if (layout.symbol !== currentSymbol) onSymbolChange?.(layout.symbol)
+        }
+        setThemeOverride({ prop: theme, value: layout.theme })
+        setTimezoneSelection(layout.displayTimeZone)
+        setSessionMode(layout.sessionMode)
+        setShowOHLC(layout.showOHLC)
+        setShowChange(layout.showChange)
+        setShowVolume(layout.showVolume)
+        setShowVolumeOverlay(layout.showVolumeOverlay)
+        setShowHorizontalGrid(layout.showHorizontalGrid)
+        setShowVerticalGrid(layout.showVerticalGrid)
+        setShowLastPriceLine(layout.showLastPriceLine)
+        setIndicatorPaneHeightRatios(layout.indicatorPaneHeightRatios)
+        setPreparedFeedSymbol(prepared)
+        setPendingLayoutRestore({ generation, state: layout })
+      }
     },
     [
       definitions,
@@ -1033,26 +1499,218 @@ export function TradingChart({
       interval,
       onIndicatorsChange,
       onIntervalChange,
+      currentSymbol,
+      onSymbolChange,
+      setIndicatorPaneHeightRatios,
+      setPendingLayoutRestore,
+      setPreparedFeedSymbol,
+      setSessionMode,
+      setShowChange,
+      setShowOHLC,
+      setShowVolume,
+      setThemeOverride,
+      setTimezoneSelection,
       selectStyle,
       symbol,
+      symbolIsControlled,
       theme,
     ],
   )
+  const loadLayoutRecord = useCallback(
+    async (record: ChartLayoutRecord) => {
+      const generation = ++layoutLoadGenerationRef.current
+      const commit = await prepareLayoutRestore(record.content)
+      if (generation !== layoutLoadGenerationRef.current) return
+      commit()
+      setActiveLayout({ id: record.id, name: record.name })
+    },
+    [prepareLayoutRestore],
+  )
+  const gridPanelControllerRef = useRef({
+    capture: () => serializeLayoutState(captureLayoutState()),
+    prepareRestore: prepareLayoutRestore,
+    canSyncSymbol: () => feed !== undefined,
+    getSymbol: () => currentSymbol,
+    setSyncedSymbol: (next: string) => {
+      if (!feed || next === currentSymbol) return
+      onSymbolChange?.(next)
+      if (!symbolIsControlled) setSymbolState({ prop: symbol, value: next })
+    },
+    setSyncedCrosshairTime: (time: number | null) => {
+      syncedCrosshairTimeRef.current = time
+    },
+    setSyncedInterval: (next: Interval) => intervalFromGridRef.current(next),
+    setSyncedPriceRange: (range: PriceRange) => {
+      if (!isPriceRangeCompatible(range, priceRef.current.mode)) return
+      setPriceScale((previous) => ({ ...previous, manualRange: { ...range } }))
+    },
+    setSyncedTimeRange: (range: TimeRange) =>
+      timeRangeFromGridRef.current(range),
+  })
+  useLayoutEffect(() => {
+    gridPanelControllerRef.current = {
+      capture: () => serializeLayoutState(captureLayoutState()),
+      prepareRestore: prepareLayoutRestore,
+      canSyncSymbol: () => feed !== undefined,
+      getSymbol: () => currentSymbol,
+      setSyncedSymbol: (next: string) => {
+        if (!feed || next === currentSymbol) return
+        onSymbolChange?.(next)
+        if (!symbolIsControlled) setSymbolState({ prop: symbol, value: next })
+      },
+      setSyncedCrosshairTime: (time: number | null) => {
+        if (syncedCrosshairTimeRef.current === time) return
+        syncedCrosshairTimeRef.current = time
+        if (!stateRef.current.crosshair) scheduleRef.current()
+      },
+      setSyncedInterval: (next: Interval) => intervalFromGridRef.current(next),
+      setSyncedPriceRange: (range: PriceRange) => {
+        if (!isPriceRangeCompatible(range, priceRef.current.mode)) return
+        setPriceScale((previous) => ({
+          ...previous,
+          manualRange: { ...range },
+        }))
+      },
+      setSyncedTimeRange: (range: TimeRange) =>
+        timeRangeFromGridRef.current(range),
+    }
+  }, [
+    captureLayoutState,
+    currentSymbol,
+    feed,
+    onSymbolChange,
+    prepareLayoutRestore,
+    setPriceScale,
+    symbol,
+    symbolIsControlled,
+  ])
+  useEffect(() => {
+    if (!gridPanelContext) return
+    const controller = {
+      capture: () => gridPanelControllerRef.current.capture(),
+      canSyncSymbol: () => gridPanelControllerRef.current.canSyncSymbol(),
+      getSymbol: () => gridPanelControllerRef.current.getSymbol(),
+      setSyncedSymbol: (next: string) =>
+        gridPanelControllerRef.current.setSyncedSymbol(next),
+      setSyncedCrosshairTime: (time: number | null) =>
+        gridPanelControllerRef.current.setSyncedCrosshairTime(time),
+      setSyncedInterval: (next: Interval) =>
+        gridPanelControllerRef.current.setSyncedInterval(next),
+      setSyncedPriceRange: (range: PriceRange) =>
+        gridPanelControllerRef.current.setSyncedPriceRange(range),
+      setSyncedTimeRange: (range: TimeRange) =>
+        gridPanelControllerRef.current.setSyncedTimeRange(range),
+      prepareRestore: async (content: string) => {
+        const commit =
+          await gridPanelControllerRef.current.prepareRestore(content)
+        return () => {
+          commit()
+          setActiveLayout(null)
+        }
+      },
+    }
+    return gridPanelContext.register(controller)
+  }, [gridPanelContext])
+
   const indicatorResults = useMemo(
-    () => calculateIndicators(bars, activeIndicatorConfigs, definitions),
-    [bars, activeIndicatorConfigs, definitions],
+    () =>
+      calculateIndicators(replayBars, activeIndicatorConfigs, definitions, {
+        timeZone: exchangeTimeZone ?? 'UTC',
+        session:
+          sessionMode === 'extended'
+            ? feedData.info?.extendedSession
+            : feedData.info?.session,
+        sessionMode,
+        intervalDurationMs: intervalDurationMs(currentInterval),
+      }),
+    [
+      replayBars,
+      activeIndicatorConfigs,
+      definitions,
+      exchangeTimeZone,
+      feedData.info?.session,
+      feedData.info?.extendedSession,
+      sessionMode,
+      currentInterval,
+    ],
   )
   const separateIndicatorResults = indicatorResults.filter(
     (item) => item.definition.pane === 'separate',
   )
   const indicatorResultsRef = useRef(indicatorResults)
   const separateIndicatorCountRef = useRef(separateIndicatorResults.length)
+  const indicatorPaneHeightRatiosRef = useRef(indicatorPaneHeightRatios)
+  useLayoutEffect(() => {
+    indicatorPaneHeightRatiosRef.current = indicatorPaneHeightRatios
+  }, [indicatorPaneHeightRatios])
+  const computeGeometry = useCallback(
+    (
+      width: number,
+      height: number,
+      side: PriceScaleState['side'],
+      separatePaneCount: number,
+      timescaleMarkCount: number,
+    ) =>
+      computeGeometryBase(
+        width,
+        height,
+        side,
+        separatePaneCount,
+        timescaleMarkCount,
+        indicatorPaneHeightRatios,
+      ),
+    [indicatorPaneHeightRatios],
+  )
+  const indicatorPaneGeometry = useMemo(
+    () =>
+      plotSize
+        ? computeGeometry(
+            plotSize.width,
+            plotSize.height,
+            priceScale.side,
+            separateIndicatorResults.length,
+            marks.timescaleMarks.length,
+          )
+        : null,
+    [
+      computeGeometry,
+      marks.timescaleMarks.length,
+      plotSize,
+      priceScale.side,
+      separateIndicatorResults.length,
+    ],
+  )
   // The draw loop reads the latest series and theme without being re-created.
   const displayBars = useMemo(
-    () => (currentStyle === 'heikinAshi' ? heikinAshi(bars) : bars),
-    [bars, currentStyle],
+    () =>
+      currentStyle === 'heikinAshi'
+        ? heikinAshi(replayBars)
+        : currentStyle === 'lineBreak'
+          ? lineBreak(replayBars)
+          : currentStyle === 'renko'
+            ? renko(replayBars)
+            : currentStyle === 'kagi'
+              ? kagiBars(replayBars, currentKagiPath ?? [])
+              : currentStyle === 'pointAndFigure'
+                ? (currentPointAndFigure?.bars ?? [])
+                : currentStyle === 'range'
+                  ? (currentRangeBars ?? [])
+                  : replayBars,
+    [
+      replayBars,
+      currentStyle,
+      currentKagiPath,
+      currentPointAndFigure,
+      currentRangeBars,
+    ],
   )
   const barsRef = useRef(displayBars)
+  const kagiPathRef = useRef<readonly KagiPathPoint[] | undefined>(
+    currentKagiPath,
+  )
+  const pointAndFigureRef = useRef<PointAndFigureSeries | undefined>(
+    currentPointAndFigure,
+  )
   const styleRef = useRef(currentStyle)
   const themeRef = useRef(chartTheme)
   const currentAutomaticRange = () => {
@@ -1069,7 +1727,7 @@ export function TradingChart({
     const viewport =
       state.viewport ??
       fitLastBars(
-        DEFAULT_VISIBLE_BARS,
+        effectiveDefaultVisibleBars,
         createViewportBounds(geometry.plotWidth, currentBars.length),
       )
     return (
@@ -1079,6 +1737,8 @@ export function TradingChart({
         geometry,
         theme: chartTheme,
         chartStyle: currentStyle,
+        kagiPath: currentKagiPath,
+        pointAndFigure: currentPointAndFigure,
         priceScale: { ...priceScale, manualRange: null },
         indicators: indicatorResults,
       }).range ?? rangeRef.current
@@ -1107,8 +1767,39 @@ export function TradingChart({
       )
         loadMore()
     },
-    [feed, loadMore],
+    [feed, loadMore, setActiveRange, setHistoryTarget],
   )
+
+  const setTimeRangeFromGrid = useCallback(
+    (range: TimeRange) => {
+      const state = stateRef.current
+      const bars = barsRef.current
+      if (!state.size || bars.length < 2) return
+      const geometry = computeGeometry(
+        state.size.width,
+        state.size.height,
+        priceRef.current.side,
+        separateIndicatorCountRef.current,
+        marksRef.current.timescaleMarks.length,
+      )
+      const bounds = createViewportBounds(geometry.plotWidth, bars.length)
+      const next = viewportForTimeRange(bars, range.from, range.to, bounds)
+      if (!next) return
+      if (
+        state.viewport &&
+        Math.abs(state.viewport.barSpacing - next.barSpacing) < 1e-6 &&
+        Math.abs(state.viewport.rightOffset - next.rightOffset) < 1e-6
+      )
+        return
+      state.viewport = next
+      browseHistory(next, geometry.plotWidth)
+      scheduleRef.current()
+    },
+    [browseHistory, computeGeometry],
+  )
+  useLayoutEffect(() => {
+    timeRangeFromGridRef.current = setTimeRangeFromGrid
+  }, [setTimeRangeFromGrid])
 
   // The interval controls need either the chart's own data, or a controlled
   // interval so that the consumer supplies matching data.
@@ -1116,20 +1807,44 @@ export function TradingChart({
     data === undefined ||
     (interval !== undefined && onIntervalChange !== undefined)
 
-  const selectInterval = useCallback(
-    (next: Interval) => {
+  const applyInterval = useCallback(
+    (next: Interval, broadcast: boolean) => {
+      if (!intervalControlsEnabled) return
       setActiveRange(null)
       onIntervalChange?.(next)
       if (interval === undefined) setInternalInterval(next)
+      if (broadcast && gridPanelContext?.syncInterval)
+        gridPanelContext.publishInterval(next)
     },
-    [interval, onIntervalChange],
+    [
+      gridPanelContext,
+      interval,
+      intervalControlsEnabled,
+      onIntervalChange,
+      setActiveRange,
+      setInternalInterval,
+    ],
   )
+  const selectInterval = useCallback(
+    (next: Interval) => applyInterval(next, true),
+    [applyInterval],
+  )
+  const setIntervalFromGrid = useCallback(
+    (next: Interval) => applyInterval(next, false),
+    [applyInterval],
+  )
+  useLayoutEffect(() => {
+    intervalFromGridRef.current = setIntervalFromGrid
+  }, [setIntervalFromGrid])
 
   const selectRange = useCallback(
     (tab: RangeTabId) => {
+      if (!intervalControlsEnabled) return
       const range = RANGE_TABS.find((item) => item.id === tab)
       if (!range) return
       onIntervalChange?.(range.interval)
+      if (gridPanelContext?.syncInterval)
+        gridPanelContext.publishInterval(range.interval)
       if (interval !== undefined) {
         // A controlled chart only asks for the interval; the consumer decides
         // what the range then looks like, and no tab lights up.
@@ -1146,7 +1861,18 @@ export function TradingChart({
       pendingRangeRef.current = tab
       setRangeRequest((value) => value + 1)
     },
-    [interval, onIntervalChange, feed, source],
+    [
+      feed,
+      gridPanelContext,
+      interval,
+      intervalControlsEnabled,
+      onIntervalChange,
+      setActiveRange,
+      setHistoryTarget,
+      setInternalInterval,
+      setRangeRequest,
+      source,
+    ],
   )
 
   const draw = useCallback(() => {
@@ -1177,12 +1903,25 @@ export function TradingChart({
     if (geometry.plotWidth <= 0 || geometry.plotHeight <= 0) return
     if (!state.viewport) {
       state.viewport = fitLastBars(
-        DEFAULT_VISIBLE_BARS,
+        effectiveDefaultVisibleBars,
         createViewportBounds(geometry.plotWidth, series.length),
       )
     }
     const viewport = state.viewport
-    const nextMarkRange = visibleTimeRange(series, viewport, geometry.plotWidth)
+    const latestBarVisible =
+      series.length > 0 &&
+      visibleIndexRange(series.length, viewport, geometry.plotWidth).last >=
+        series.length - 1
+    const shouldShowGoToLatest =
+      series.length > 0 && !replayContextActive && !latestBarVisible
+    setShowGoToLatest((previous) =>
+      previous === shouldShowGoToLatest ? previous : shouldShowGoToLatest,
+    )
+    const nextMarkRange = getVisibleTimeRange(
+      series,
+      viewport,
+      geometry.plotWidth,
+    )
     if (
       nextMarkRange?.from !== markRangeRef.current?.from ||
       nextMarkRange?.to !== markRangeRef.current?.to
@@ -1192,6 +1931,13 @@ export function TradingChart({
     }
     const input = {
       bars: series,
+      showVolumeOverlay,
+      showHorizontalGrid,
+      showVerticalGrid,
+      showLastPriceLine,
+      sourceBars: replayBars,
+      kagiPath: kagiPathRef.current,
+      pointAndFigure: pointAndFigureRef.current,
       viewport,
       geometry,
       theme: chart,
@@ -1199,13 +1945,31 @@ export function TradingChart({
       priceScale: priceRef.current,
       comparisons: comparisonSeriesRef.current,
       indicators: indicatorResultsRef.current,
+      priceAlerts: priceAlertsRef.current,
       drawings: drawingStateRef.current.objects,
       drawingPreview: drawingPreviewRef.current,
       selectedDrawingId: drawingStateRef.current.selectedId,
       hideDrawings: drawingStateRef.current.hideAll,
       lockAllDrawings: drawingStateRef.current.lockAll,
       displayTimeZone: displayTimeZoneRef.current,
+      watermark,
+      pricePrecision,
+      symbolPricePrecision,
+      crosshairColor,
+      crosshairLineStyle,
     }
+    const syncedCrosshairRelativeX = state.crosshair
+      ? null
+      : syncedCrosshairXAtTime(
+          series,
+          viewport,
+          geometry.plotWidth,
+          syncedCrosshairTimeRef.current ?? Number.NaN,
+        )
+    const syncedCrosshairX =
+      syncedCrosshairRelativeX === null
+        ? null
+        : geometry.plotX + syncedCrosshairRelativeX
     const { canLog, canRelative, range } = getPriceScaleInfo(input)
     rangeRef.current = range
     setAvailability((prev) =>
@@ -1245,15 +2009,19 @@ export function TradingChart({
       renderOverlay(overlayCtx, {
         ...input,
         crosshair: state.crosshair,
+        syncedCrosshairX,
         measurement: measurementRef.current,
       })
     }
     // The legend follows the bar under the pointer, or the last bar.
     let hoveredIndex: number | null = null
-    if (state.crosshair && series.length > 0) {
+    const legendCrosshairX =
+      state.crosshair?.x ??
+      (syncedCrosshairX === null ? undefined : syncedCrosshairX)
+    if (legendCrosshairX !== undefined && series.length > 0) {
       const index = Math.round(
         indexAtX(
-          state.crosshair.x - geometry.plotX,
+          legendCrosshairX - geometry.plotX,
           series.length - 1,
           viewport,
           geometry.plotWidth,
@@ -1265,28 +2033,256 @@ export function TradingChart({
         series[hovered],
         hovered > 0 ? series[hovered - 1].close : null,
       )
-      indicatorLegendRef.current?.update(hovered)
+      indicatorLegendRef.current?.update(
+        sourceIndexAtOrBefore(replayBars, series[hovered]!.time),
+      )
     } else {
       legendRef.current?.update(null, null)
-      indicatorLegendRef.current?.update(series.length - 1)
+      const lastTime = series.at(-1)?.time
+      indicatorLegendRef.current?.update(
+        lastTime === undefined
+          ? -1
+          : sourceIndexAtOrBefore(replayBars, lastTime),
+      )
     }
     comparisonLegendRef.current?.update(
       drawingSceneRef.current?.comparisonLines ?? [],
       hoveredIndex,
     )
-  }, [setPriceScale])
+    let crosshairEvent: CrosshairMoveEvent | null = null
+    if (
+      hoveredIndex !== null &&
+      legendCrosshairX !== undefined &&
+      legendCrosshairX >= geometry.plotX &&
+      legendCrosshairX < geometry.plotX + geometry.plotWidth
+    ) {
+      const displayBar = series[hoveredIndex]
+      const sourceBar =
+        displayBar && replayBars.length > 0
+          ? replayBars[sourceIndexAtOrBefore(replayBars, displayBar.time)]
+          : undefined
+      if (sourceBar) {
+        const localY = state.crosshair?.y
+        const localPrice =
+          localY !== undefined && localY >= 0 && localY < geometry.plotHeight
+            ? drawingSceneRef.current?.scale.fromY(localY)
+            : null
+        crosshairEvent = {
+          time: sourceBar.time,
+          bar: sourceBar,
+          price:
+            localPrice !== null &&
+            localPrice !== undefined &&
+            Number.isFinite(localPrice)
+              ? localPrice
+              : null,
+        }
+      }
+    }
+    const previousCrosshairEvent = lastCrosshairMoveRef.current
+    const sameCrosshairEvent =
+      previousCrosshairEvent === crosshairEvent ||
+      (previousCrosshairEvent !== undefined &&
+        previousCrosshairEvent !== null &&
+        crosshairEvent !== null &&
+        previousCrosshairEvent.time === crosshairEvent.time &&
+        previousCrosshairEvent.price === crosshairEvent.price &&
+        previousCrosshairEvent.bar.open === crosshairEvent.bar.open &&
+        previousCrosshairEvent.bar.high === crosshairEvent.bar.high &&
+        previousCrosshairEvent.bar.low === crosshairEvent.bar.low &&
+        previousCrosshairEvent.bar.close === crosshairEvent.bar.close &&
+        previousCrosshairEvent.bar.volume === crosshairEvent.bar.volume)
+    if (previousCrosshairEvent === undefined) {
+      lastCrosshairMoveRef.current = crosshairEvent
+      if (crosshairEvent) onCrosshairMove?.(crosshairEvent)
+    } else if (!sameCrosshairEvent) {
+      lastCrosshairMoveRef.current = crosshairEvent
+      onCrosshairMove?.(crosshairEvent)
+    }
+  }, [
+    computeGeometry,
+    effectiveDefaultVisibleBars,
+    onCrosshairMove,
+    crosshairColor,
+    crosshairLineStyle,
+    replayBars,
+    replayContextActive,
+    setPriceScale,
+    pricePrecision,
+    symbolPricePrecision,
+    showVolumeOverlay,
+    showHorizontalGrid,
+    showVerticalGrid,
+    showLastPriceLine,
+    watermark,
+  ])
 
   const schedule = useCallback(() => {
     if (frameRef.current !== null) return
     const run = () => {
       frameRef.current = null
+      const state = stateRef.current
+      const bars = barsRef.current
+      if (state.size && bars.length > 1) {
+        const geometry = computeGeometry(
+          state.size.width,
+          state.size.height,
+          priceRef.current.side,
+          separateIndicatorCountRef.current,
+          marksRef.current.timescaleMarks.length,
+        )
+        const propViewport = controlledVisibleViewportRef.current
+        if (state.viewport) {
+          const range = getVisibleTimeRange(
+            bars,
+            state.viewport,
+            geometry.plotWidth,
+          )
+          if (
+            range &&
+            onVisibleTimeRangeChange &&
+            (!visibleTimeRangeIsControlled || propViewport !== null) &&
+            (lastVisibleTimeRangeRef.current?.from !== range.from ||
+              lastVisibleTimeRangeRef.current?.to !== range.to)
+          ) {
+            lastVisibleTimeRangeRef.current = range
+            onVisibleTimeRangeChange(range)
+          }
+        }
+        if (visibleTimeRangeIsControlled && propViewport) {
+          state.viewport = { ...propViewport }
+          lastVisibleTimeRangeRef.current =
+            getVisibleTimeRange(bars, state.viewport, geometry.plotWidth) ??
+            lastVisibleTimeRangeRef.current
+        }
+      }
       draw()
     }
     frameRef.current =
       typeof requestAnimationFrame === 'function'
         ? requestAnimationFrame(run)
         : (window.setTimeout(run, 0) as unknown as number)
-  }, [draw])
+  }, [
+    computeGeometry,
+    draw,
+    onVisibleTimeRangeChange,
+    visibleTimeRangeIsControlled,
+  ])
+  useLayoutEffect(() => {
+    scheduleRef.current = schedule
+  }, [schedule])
+
+  const goToLatest = useCallback(() => {
+    const state = stateRef.current
+    const series = barsRef.current
+    if (replayContextActive || !state.size || !state.viewport || !series.length)
+      return
+    const geometry = computeGeometry(
+      state.size.width,
+      state.size.height,
+      priceRef.current.side,
+      separateIndicatorCountRef.current,
+      marksRef.current.timescaleMarks.length,
+    )
+    if (geometry.plotWidth <= 0) return
+    const bounds = createViewportBounds(geometry.plotWidth, series.length)
+    const viewport = clampViewport(
+      { ...state.viewport, rightOffset: 0.5 },
+      bounds,
+    )
+    state.viewport = viewport
+    state.crosshair = null
+    pendingRangeRef.current = null
+    pendingWindow.current = null
+    pendingGoToRef.current = null
+    setActiveRange(null)
+    if (gridPanelContext?.syncTimeScale) {
+      const range = getVisibleTimeRange(series, viewport, geometry.plotWidth)
+      if (range) gridPanelContext.publishTimeRange(range)
+    }
+    schedule()
+  }, [
+    computeGeometry,
+    gridPanelContext,
+    replayContextActive,
+    schedule,
+    setActiveRange,
+  ])
+
+  const clearAllDrawings = useCallback(() => {
+    drawingPreviewRef.current = null
+    rectangleGestureRef.current = null
+    updateDrawingState((previous) => ({
+      ...previous,
+      objects: [],
+      selectedId: null,
+    }))
+    schedule()
+  }, [schedule, updateDrawingState])
+
+  const beginReplaySelection = useCallback(() => {
+    if (bars.length < 2) return
+    setReplaySessionKey(replayKey)
+    setReplayIndex(null)
+    setReplayPlaying(false)
+    setReplaySelecting(true)
+  }, [bars.length, replayKey])
+
+  const beginReplayAt = useCallback(
+    (index: number) => {
+      if (bars.length < 2) return
+      const currentViewport = stateRef.current.viewport
+      replayViewportRef.current = currentViewport
+        ? { ...currentViewport }
+        : null
+      setReplaySessionKey(replayKey)
+      setReplayIndex(Math.max(0, Math.min(bars.length - 1, Math.floor(index))))
+      setReplayPlaying(false)
+      setReplaySelecting(false)
+      schedule()
+    },
+    [bars.length, replayKey, schedule],
+  )
+
+  const cancelReplaySelection = useCallback(() => {
+    setReplaySessionKey(null)
+    setReplaySelecting(false)
+  }, [])
+
+  const toggleReplayPlaying = useCallback(() => {
+    if (activeReplayIndex === null || activeReplayIndex >= bars.length - 1) {
+      setReplayPlaying(false)
+      return
+    }
+    setReplayPlaying(!activeReplayPlaying)
+  }, [activeReplayIndex, activeReplayPlaying, bars.length])
+
+  const stepReplay = useCallback(() => {
+    setReplayPlaying(false)
+    if (activeReplayIndex !== null)
+      setReplayIndex(Math.min(bars.length - 1, activeReplayIndex + 1))
+  }, [activeReplayIndex, bars.length])
+
+  const exitReplay = useCallback(() => {
+    setReplaySessionKey(null)
+    setReplayPlaying(false)
+    setReplaySelecting(false)
+    setReplayIndex(null)
+    const savedViewport = replayViewportRef.current
+    replayViewportRef.current = null
+    stateRef.current.viewport = savedViewport ? { ...savedViewport } : null
+    schedule()
+  }, [schedule])
+
+  useEffect(() => {
+    if (!activeReplayPlaying || activeReplayIndex === null) return
+    const next = Math.min(bars.length - 1, activeReplayIndex + 1)
+    const timer = window.setTimeout(() => {
+      setReplayIndex(next)
+      if (next >= bars.length - 1) setReplayPlaying(false)
+    }, replayDelayMs(replaySpeed))
+    return () => window.clearTimeout(timer)
+  }, [activeReplayIndex, activeReplayPlaying, bars.length, replaySpeed])
 
   const clearMeasurement = useCallback(() => {
     if (!measurementRef.current && drawingStateRef.current.tool !== 'measure')
@@ -1447,6 +2443,30 @@ export function TradingChart({
     (type: DrawingType, anchors: readonly DrawingAnchor[], text?: string) => {
       if (anchors.length === 0) return
       if (type === 'text' && !text?.trim()) return
+      if (type === 'doubleTopBottomPattern' && !doubleTopBottomKind(anchors)) {
+        drawingPreviewRef.current = null
+        rectangleGestureRef.current = null
+        schedule()
+        return
+      }
+      if (
+        type === 'elliottImpulseWave' &&
+        !isElliottImpulseWaveTimeOrderValid(anchors)
+      ) {
+        drawingPreviewRef.current = null
+        rectangleGestureRef.current = null
+        schedule()
+        return
+      }
+      if (
+        type === 'elliottCorrectionWave' &&
+        !isElliottCorrectionWaveTimeOrderValid(anchors)
+      ) {
+        drawingPreviewRef.current = null
+        rectangleGestureRef.current = null
+        schedule()
+        return
+      }
       const id = `drawing-${++drawingSequenceRef.current}`
       const object: DrawingObject = {
         id,
@@ -1464,7 +2484,12 @@ export function TradingChart({
       rectangleGestureRef.current = null
       updateDrawingState((previous) => ({
         ...previous,
-        objects: [...previous.objects, object],
+        objects: [
+          ...previous.objects.filter(
+            (item) => type !== 'priceRange' || item.type !== 'priceRange',
+          ),
+          object,
+        ],
         selectedId: id,
         tool: previous.stayInDrawingMode ? type : 'cursor',
       }))
@@ -1545,20 +2570,88 @@ export function TradingChart({
 
   useEffect(() => {
     barsRef.current = displayBars
+    kagiPathRef.current = currentKagiPath
+    pointAndFigureRef.current = currentPointAndFigure
     styleRef.current = currentStyle
     themeRef.current = chartTheme
     indicatorResultsRef.current = indicatorResults
-    comparisonSeriesRef.current = comparisonSeries
+    comparisonSeriesRef.current = displayComparisonSeries
     separateIndicatorCountRef.current = separateIndicatorResults.length
     schedule()
   }, [
     displayBars,
+    currentKagiPath,
+    currentPointAndFigure,
     currentStyle,
     chartTheme,
-    comparisonSeries,
+    displayComparisonSeries,
     indicatorResults,
     separateIndicatorResults.length,
     schedule,
+  ])
+
+  useLayoutEffect(() => {
+    if (visibleTimeRange === undefined) {
+      controlledVisibleViewportRef.current = null
+      return
+    }
+    const state = stateRef.current
+    const bars = displayBars
+    if (!state.size || bars.length < 2) {
+      controlledVisibleViewportRef.current = null
+      return
+    }
+    const geometry = computeGeometry(
+      state.size.width,
+      state.size.height,
+      priceScale.side,
+      separateIndicatorCountRef.current,
+      marks.timescaleMarks.length,
+    )
+    const bounds = createViewportBounds(geometry.plotWidth, bars.length)
+    const next = viewportForTimeRange(
+      bars,
+      visibleTimeRange.from,
+      visibleTimeRange.to,
+      bounds,
+    )
+    if (!next) {
+      const fallback =
+        state.viewport ?? fitLastBars(effectiveDefaultVisibleBars, bounds)
+      controlledVisibleViewportRef.current = fallback
+      state.viewport = { ...fallback }
+      lastVisibleTimeRangeRef.current =
+        getVisibleTimeRange(bars, fallback, geometry.plotWidth) ?? null
+      return
+    }
+    const currentRange = state.viewport
+      ? getVisibleTimeRange(bars, state.viewport, geometry.plotWidth)
+      : null
+    controlledVisibleViewportRef.current = next
+    if (
+      currentRange &&
+      currentRange.from === visibleTimeRange.from &&
+      currentRange.to === visibleTimeRange.to
+    ) {
+      lastVisibleTimeRangeRef.current = currentRange
+      return
+    }
+    state.viewport = { ...next }
+    state.crosshair = null
+    pendingRangeRef.current = null
+    pendingWindow.current = null
+    setActiveRange(null)
+    lastVisibleTimeRangeRef.current =
+      getVisibleTimeRange(bars, next, geometry.plotWidth) ?? visibleTimeRange
+    scheduleRef.current()
+  }, [
+    visibleTimeRange,
+    plotSize,
+    displayBars,
+    priceScale.side,
+    marks.timescaleMarks.length,
+    computeGeometry,
+    effectiveDefaultVisibleBars,
   ])
 
   useEffect(() => {
@@ -1578,7 +2671,7 @@ export function TradingChart({
       state.viewport &&
       applied.bars.length
     ) {
-      const window = visibleTimeRange(
+      const window = getVisibleTimeRange(
         applied.bars,
         state.viewport,
         computeGeometry(
@@ -1632,7 +2725,7 @@ export function TradingChart({
         } else if (
           incremental &&
           state.viewport &&
-          (applied.bars.length >= DEFAULT_VISIBLE_BARS ||
+          (applied.bars.length >= effectiveDefaultVisibleBars ||
             applied.bars[0].time === bars[0]?.time)
         ) {
           next = viewportAfterUpdate(state.viewport, applied.bars, bars)
@@ -1646,7 +2739,7 @@ export function TradingChart({
         ) {
           // A new interval keeps the time range that was visible, as long as
           // the new series reaches back that far.
-          const range = visibleTimeRange(
+          const range = getVisibleTimeRange(
             applied.bars,
             state.viewport,
             plotWidth,
@@ -1679,6 +2772,8 @@ export function TradingChart({
     feedData.loading,
     source,
     selectedRange,
+    computeGeometry,
+    effectiveDefaultVisibleBars,
   ])
 
   useEffect(() => {
@@ -1704,6 +2799,11 @@ export function TradingChart({
             )
           }
           state.size = { width, height }
+          setPlotSize((previous) =>
+            previous?.width === width && previous.height === height
+              ? previous
+              : { width, height },
+          )
           schedule()
         }
       }
@@ -1716,7 +2816,11 @@ export function TradingChart({
     }
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [schedule, selectedRange])
+  }, [computeGeometry, schedule, selectedRange])
+
+  useEffect(() => {
+    schedule()
+  }, [indicatorPaneHeightRatios, schedule])
 
   useEffect(() => {
     const canvas = overlayRef.current
@@ -1749,11 +2853,22 @@ export function TradingChart({
         bounds,
       )
       browseHistory(state.viewport, geometry.plotWidth)
+      if (
+        gridPanelContext?.syncTimeScale &&
+        drawingStateRef.current.tool === 'cursor'
+      ) {
+        const range = getVisibleTimeRange(
+          barsRef.current,
+          state.viewport,
+          geometry.plotWidth,
+        )
+        if (range) gridPanelContext.publishTimeRange(range)
+      }
       schedule()
     }
     canvas.addEventListener('wheel', onWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', onWheel)
-  }, [schedule, browseHistory])
+  }, [browseHistory, computeGeometry, gridPanelContext, schedule])
 
   const onAxis = (event: {
     currentTarget: HTMLCanvasElement
@@ -1780,6 +2895,114 @@ export function TradingChart({
       (priceScale.side === 'left'
         ? x < CHART_LAYOUT.priceAxisWidth
         : x >= size.width - CHART_LAYOUT.priceAxisWidth)
+    )
+  }
+
+  const paneRatiosForHeights = (
+    heights: readonly number[],
+    totalHeight: number,
+    previous?: readonly number[],
+  ): number[] => {
+    const count = separateIndicatorResults.length
+    if (!(totalHeight > 0) || count === 0) return []
+    const defaultLayout = layoutIndicatorPanes(totalHeight, count)
+    const defaultRatio =
+      (defaultLayout.panes[0]?.height ?? PANE_MIN_HEIGHT) / totalHeight
+    const ratios = Array.from(
+      { length: count },
+      (_, index) => previous?.[index] ?? defaultRatio,
+    )
+    heights.forEach((height, index) => {
+      if (index < ratios.length) ratios[index] = height / totalHeight
+    })
+    return ratios
+  }
+  const applyPaneResize = (
+    index: number,
+    deltaY: number,
+    heights: readonly number[],
+    totalHeight: number,
+    previousRatios?: readonly number[],
+  ) => {
+    const next = resizeIndicatorPaneHeights(heights, index, deltaY, totalHeight)
+    setIndicatorPaneHeightRatios(
+      paneRatiosForHeights(next, totalHeight, previousRatios),
+    )
+    scheduleRef.current()
+  }
+  const onPaneSeparatorPointerDown = (
+    separatorIndex: number,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (event.button !== 0 || !indicatorPaneGeometry) return
+    event.preventDefault()
+    event.stopPropagation()
+    paneResizeRef.current = {
+      separatorIndex,
+      startY: event.clientY,
+      heights: indicatorPaneGeometry.indicatorPanes.map((pane) => pane.height),
+      baseRatios: paneRatiosForHeights(
+        indicatorPaneGeometry.indicatorPanes.map((pane) => pane.height),
+        indicatorPaneGeometry.plotTotalHeight,
+        indicatorPaneHeightRatiosRef.current,
+      ),
+      totalPlotHeight: indicatorPaneGeometry.plotTotalHeight,
+    }
+    setActivePaneSeparator(separatorIndex)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Pointer capture is optional; pointer events still resize the pane.
+    }
+  }
+  const onPaneSeparatorPointerMove = (
+    separatorIndex: number,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    const resize = paneResizeRef.current
+    if (!resize || resize.separatorIndex !== separatorIndex) return
+    event.preventDefault()
+    event.stopPropagation()
+    applyPaneResize(
+      separatorIndex,
+      event.clientY - resize.startY,
+      resize.heights,
+      resize.totalPlotHeight,
+      resize.baseRatios,
+    )
+  }
+  const onPaneSeparatorPointerEnd = (
+    separatorIndex: number,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (paneResizeRef.current?.separatorIndex !== separatorIndex) return
+    paneResizeRef.current = null
+    setActivePaneSeparator(null)
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      // Nothing to release after pointer capture ends.
+    }
+  }
+  const onPaneSeparatorKeyDown = (
+    separatorIndex: number,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    const deltaY =
+      event.key === 'ArrowUp' ? -8 : event.key === 'ArrowDown' ? 8 : 0
+    if (deltaY === 0 || !indicatorPaneGeometry) return
+    event.preventDefault()
+    event.stopPropagation()
+    applyPaneResize(
+      separatorIndex,
+      deltaY,
+      indicatorPaneGeometry.indicatorPanes.map((pane) => pane.height),
+      indicatorPaneGeometry.plotTotalHeight,
+      paneRatiosForHeights(
+        indicatorPaneGeometry.indicatorPanes.map((pane) => pane.height),
+        indicatorPaneGeometry.plotTotalHeight,
+        indicatorPaneHeightRatiosRef.current,
+      ),
     )
   }
 
@@ -1920,7 +3143,13 @@ export function TradingChart({
     )
       return
     const deltaTime = drag.verticalOnly ? 0 : pointer.time - drag.pointer.time
-    const deltaPrice = pointer.price - drag.pointer.price
+    const deltaPrice =
+      selected.type === 'verticalLine' ? 0 : pointer.price - drag.pointer.price
+    const anchoredVwapPointer =
+      selected.type === 'anchoredVwap'
+        ? snapAnchoredVwapAnchor(barsRef.current, pointer.time)
+        : null
+    if (selected.type === 'anchoredVwap' && !anchoredVwapPointer) return
     updateDrawingState(
       (previous) => ({
         ...previous,
@@ -1930,11 +3159,20 @@ export function TradingChart({
             if (drag.anchorIndex !== null && drag.anchorIndex !== index)
               return anchor
             return drag.anchorIndex === null
-              ? {
-                  time: anchor.time + deltaTime,
-                  price: anchor.price + deltaPrice,
-                }
-              : pointer
+              ? item.type === 'anchoredVwap'
+                ? (snapAnchoredVwapAnchor(
+                    barsRef.current,
+                    anchor.time + deltaTime,
+                  )?.anchor ?? anchor)
+                : {
+                    time: anchor.time + deltaTime,
+                    price: anchor.price + deltaPrice,
+                  }
+              : item.type === 'anchoredVwap'
+                ? anchoredVwapPointer!.anchor
+                : item.type === 'verticalLine'
+                  ? { time: pointer.time, price: anchor.price }
+                  : pointer
           })
           return { ...item, anchors }
         }),
@@ -1947,6 +3185,7 @@ export function TradingChart({
   }
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    barClickCandidateRef.current = null
     if (event.button !== 0) return
     if (typeof event.currentTarget.setPointerCapture === 'function') {
       try {
@@ -2034,8 +3273,48 @@ export function TradingChart({
         }
       return
     }
+    barClickCandidateRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      eligible:
+        drawingStateRef.current.tool === 'cursor' && !activeReplaySelecting,
+    }
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
+    if (activeReplaySelecting) {
+      const state = stateRef.current
+      const geometry = drawingSceneRef.current?.geometry
+      const currentBars = barsRef.current
+      if (
+        geometry &&
+        currentBars.length >= 2 &&
+        x >= geometry.plotX &&
+        x < geometry.plotX + geometry.plotWidth &&
+        y >= 0 &&
+        y < geometry.plotTotalHeight
+      ) {
+        const viewport =
+          state.viewport ??
+          fitLastBars(
+            effectiveDefaultVisibleBars,
+            createViewportBounds(geometry.plotWidth, currentBars.length),
+          )
+        state.viewport = viewport
+        const index = Math.round(
+          indexAtX(
+            x - geometry.plotX,
+            currentBars.length - 1,
+            viewport,
+            geometry.plotWidth,
+          ),
+        )
+        event.preventDefault()
+        beginReplayAt(index)
+        return
+      }
+    }
     const drawing = drawingStateRef.current
     drawingDragRef.current = null
     if (drawing.tool !== 'cursor') {
@@ -2080,6 +3359,63 @@ export function TradingChart({
         schedule()
       } else if (drawing.tool === 'horizontalLine') {
         commitDrawing('horizontalLine', [anchor])
+      } else if (drawing.tool === 'horizontalRay') {
+        commitDrawing('horizontalRay', [anchor])
+      } else if (drawing.tool === 'verticalLine') {
+        commitDrawing('verticalLine', [anchor])
+      } else if (drawing.tool === 'crossLine') {
+        commitDrawing('crossLine', [anchor])
+      } else if (drawing.tool === 'anchoredVwap') {
+        const snapped = snapAnchoredVwapAnchor(barsRef.current, anchor.time)
+        if (snapped) commitDrawing('anchoredVwap', [snapped.anchor])
+      } else if (isMultiAnchorDrawingType(drawing.tool)) {
+        const session = multiAnchorDrawingRef.current
+        if (
+          !session ||
+          session.type !== drawing.tool ||
+          drawingPreviewRef.current?.type !== drawing.tool
+        ) {
+          multiAnchorDrawingRef.current = {
+            type: drawing.tool,
+            anchors: [anchor],
+          }
+          drawingPreviewRef.current = {
+            type: drawing.tool,
+            anchors: [anchor],
+          }
+          schedule()
+        } else {
+          const anchors = [...session.anchors, anchor]
+          if (
+            drawing.tool === 'fixedRangeVolumeProfile' &&
+            anchors[0]?.time === anchor.time
+          ) {
+            multiAnchorDrawingRef.current = null
+            drawingPreviewRef.current = null
+            schedule()
+          } else if (anchors.length < multiAnchorCount(drawing.tool)) {
+            multiAnchorDrawingRef.current = {
+              type: drawing.tool,
+              anchors,
+            }
+            drawingPreviewRef.current = {
+              type: drawing.tool,
+              anchors,
+            }
+            schedule()
+          } else {
+            multiAnchorDrawingRef.current = null
+            commitDrawing(drawing.tool, anchors)
+          }
+        }
+      } else if (
+        drawing.tool === 'datePriceRange' &&
+        drawingPreviewRef.current?.type === 'datePriceRange'
+      ) {
+        commitDrawing('datePriceRange', [
+          drawingPreviewRef.current.anchors[0]!,
+          anchor,
+        ])
       } else if (
         drawingPreviewRef.current?.type === drawing.tool &&
         drawingPreviewRef.current.anchors.length > 0
@@ -2098,7 +3434,13 @@ export function TradingChart({
             scene !== null &&
             Math.abs(scene.scale.toY(anchor.price) - y) > 0.5,
         }
-        if (drawing.tool === 'rectangle')
+        if (
+          drawing.tool === 'rectangle' ||
+          drawing.tool === 'ellipse' ||
+          drawing.tool === 'priceRange' ||
+          drawing.tool === 'datePriceRange' ||
+          isPositionDrawingType(drawing.tool)
+        )
           rectangleGestureRef.current = { startX: x, startY: y, moved: false }
         schedule()
       }
@@ -2120,6 +3462,7 @@ export function TradingChart({
         drawing.hideAll,
       )
     if (hit) {
+      barClickCandidateRef.current = null
       const object = drawing.objects.find((item) => item.id === hit.objectId)
       let verticalOnly = false
       if (event.pointerType === 'touch') {
@@ -2184,6 +3527,68 @@ export function TradingChart({
     const rect = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
+    const clickCandidate = barClickCandidateRef.current
+    if (
+      clickCandidate &&
+      clickCandidate.pointerId === event.pointerId &&
+      Math.hypot(
+        event.clientX - clickCandidate.startX,
+        event.clientY - clickCandidate.startY,
+      ) > 2
+    )
+      clickCandidate.moved = true
+    if (gridPanelContext?.syncCrosshair) {
+      let time: number | null = null
+      const drawing = drawingStateRef.current
+      if (
+        event.pointerType !== 'touch' &&
+        drawing.tool === 'cursor' &&
+        !replayContextActive &&
+        !replaySelecting &&
+        !state.axisDrag &&
+        state.dragClientX === null &&
+        !drawingDragRef.current &&
+        !rectangleGestureRef.current &&
+        !drawingPreviewRef.current &&
+        !measurementRef.current?.dragging &&
+        state.viewport &&
+        state.size
+      ) {
+        const geometry = computeGeometry(
+          state.size.width,
+          state.size.height,
+          priceRef.current.side,
+          separateIndicatorCountRef.current,
+          marksRef.current.timescaleMarks.length,
+        )
+        if (
+          x >= geometry.plotX &&
+          x < geometry.plotX + geometry.plotWidth &&
+          y >= 0 &&
+          y < geometry.plotTotalHeight
+        ) {
+          const bars = barsRef.current
+          if (bars.length > 0) {
+            const index = Math.max(
+              0,
+              Math.min(
+                bars.length - 1,
+                Math.round(
+                  indexAtX(
+                    x - geometry.plotX,
+                    bars.length - 1,
+                    state.viewport,
+                    geometry.plotWidth,
+                  ),
+                ),
+              ),
+            )
+            time = bars[index]?.time ?? null
+          }
+        }
+      }
+      gridPanelContext.publishCrosshairTime(time)
+    }
     if (event.pointerType === 'touch') {
       if (touchPointersRef.current.has(event.pointerId))
         touchPointersRef.current.set(event.pointerId, { x, y })
@@ -2304,6 +3709,8 @@ export function TradingChart({
           geometry.plotHeight,
         )
         setPriceScale((prev) => ({ ...prev, manualRange }))
+        if (gridPanelContext?.syncPriceScale)
+          gridPanelContext.publishPriceRange(manualRange)
       }
       state.crosshair = null
       schedule()
@@ -2332,14 +3739,29 @@ export function TradingChart({
       )
       if (anchor) {
         const preview = drawingPreviewRef.current
-        if (preview.type === 'rectangle') {
+        if (
+          preview.type === 'rectangle' ||
+          preview.type === 'ellipse' ||
+          preview.type === 'priceRange' ||
+          preview.type === 'datePriceRange' ||
+          isPositionDrawingType(preview.type)
+        ) {
           const gesture = rectangleGestureRef.current
           if (gesture && Math.hypot(x - gesture.startX, y - gesture.startY) > 2)
             gesture.moved = true
         }
+        const multiAnchorSession = multiAnchorDrawingRef.current
+        const anchors = isMultiAnchorDrawingType(preview.type)
+          ? [
+              ...(multiAnchorSession?.type === preview.type
+                ? multiAnchorSession.anchors
+                : preview.anchors),
+              anchor,
+            ]
+          : [preview.anchors[0]!, anchor]
         drawingPreviewRef.current = {
           type: preview.type,
-          anchors: [preview.anchors[0]!, anchor],
+          anchors,
           snapped:
             drawing.tool !== 'zoomIn' &&
             drawing.magnet &&
@@ -2365,7 +3787,21 @@ export function TradingChart({
       )
       const dx = event.clientX - state.dragClientX
       state.viewport = clampViewport(panViewport(state.viewport, dx), bounds)
-      if (dx !== 0) browseHistory(state.viewport, geometry.plotWidth)
+      if (dx !== 0) {
+        browseHistory(state.viewport, geometry.plotWidth)
+        if (
+          event.pointerType !== 'touch' &&
+          drawing.tool === 'cursor' &&
+          gridPanelContext?.syncTimeScale
+        ) {
+          const range = getVisibleTimeRange(
+            barsRef.current,
+            state.viewport,
+            geometry.plotWidth,
+          )
+          if (range) gridPanelContext.publishTimeRange(range)
+        }
+      }
     }
     state.dragClientX = state.dragClientX !== null ? event.clientX : null
     state.crosshair = { x, y }
@@ -2383,8 +3819,19 @@ export function TradingChart({
       }
     }
     const isTouch = event.pointerType === 'touch'
+    const clickCandidate = barClickCandidateRef.current
+    if (
+      clickCandidate &&
+      clickCandidate.pointerId === event.pointerId &&
+      Math.hypot(
+        event.clientX - clickCandidate.startX,
+        event.clientY - clickCandidate.startY,
+      ) > 2
+    )
+      clickCandidate.moved = true
     const trackingTap = touchTrackingTapRef.current
     if (isTouch && trackingTap?.pointerId === event.pointerId) {
+      barClickCandidateRef.current = null
       touchTrackingTapRef.current = null
       touchPointersRef.current.delete(event.pointerId)
       touchSequenceConsumedRef.current = touchPointersRef.current.size > 0
@@ -2417,6 +3864,7 @@ export function TradingChart({
       touchPressRef.current = null
       touchPointersRef.current.delete(event.pointerId)
       if (touchPress.triggered) {
+        barClickCandidateRef.current = null
         if (touchPointersRef.current.size === 0)
           touchSequenceConsumedRef.current = false
         stateRef.current.dragClientX = null
@@ -2430,6 +3878,7 @@ export function TradingChart({
     if (isTouch) touchPointersRef.current.delete(event.pointerId)
     if (isTouch && pinchMetricsRef.current) {
       if (pinchPointerIdsRef.current?.includes(event.pointerId)) {
+        barClickCandidateRef.current = null
         pinchMetricsRef.current = null
         pinchPointerIdsRef.current = null
         touchSequenceConsumedRef.current = touchPointersRef.current.size > 0
@@ -2447,6 +3896,7 @@ export function TradingChart({
       return
     }
     if (isTouch && touchSequenceConsumedRef.current) {
+      barClickCandidateRef.current = null
       if (touchPointersRef.current.size === 0)
         touchSequenceConsumedRef.current = false
       releaseCapture(event.pointerId)
@@ -2475,10 +3925,10 @@ export function TradingChart({
       schedule()
       return
     }
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
     if (drawingStateRef.current.tool === 'zoomIn') {
-      const rect = event.currentTarget.getBoundingClientRect()
-      const x = event.clientX - rect.left
-      const y = event.clientY - rect.top
       const gesture = rectangleGestureRef.current
       const preview = drawingPreviewRef.current
       const start = preview?.type === 'rectangle' ? preview.anchors[0] : null
@@ -2518,17 +3968,73 @@ export function TradingChart({
     const gesture = rectangleGestureRef.current
     const preview = drawingPreviewRef.current
     if (
-      gesture?.moved &&
       preview?.type === 'rectangle' &&
+      gesture?.moved &&
       preview.anchors.length > 1
-    )
+    ) {
       commitDrawing('rectangle', preview.anchors)
-    else rectangleGestureRef.current = null
+    } else if (
+      preview?.type === 'ellipse' &&
+      gesture?.moved &&
+      preview.anchors.length > 1 &&
+      Math.abs(x - gesture.startX) > 0 &&
+      Math.abs(y - gesture.startY) > 0
+    ) {
+      commitDrawing('ellipse', preview.anchors)
+    } else if (
+      preview?.type === 'priceRange' &&
+      gesture &&
+      preview.anchors.length > 1 &&
+      Math.abs(x - gesture.startX) >= 8 &&
+      Math.abs(y - gesture.startY) >= 8
+    ) {
+      commitDrawing('priceRange', preview.anchors)
+    } else if (
+      preview?.type === 'datePriceRange' &&
+      gesture &&
+      preview.anchors.length > 1 &&
+      Math.abs(x - gesture.startX) >= 8 &&
+      Math.abs(y - gesture.startY) >= 8
+    ) {
+      commitDrawing('datePriceRange', preview.anchors)
+    } else if (
+      preview &&
+      isPositionDrawingType(preview.type) &&
+      gesture &&
+      preview.anchors.length > 1
+    ) {
+      const entry = preview.anchors[0]!
+      const stop = preview.anchors[1]!
+      const largeEnough =
+        Math.abs(x - gesture.startX) >= 8 && Math.abs(y - gesture.startY) >= 8
+      const position = largeEnough
+        ? calculatePositionMetrics(
+            preview.type === 'longPosition' ? 'long' : 'short',
+            entry.price,
+            stop.price,
+            drawingSceneRef.current?.scale.mode,
+          )
+        : null
+      if (position) commitDrawing(preview.type, preview.anchors)
+      else {
+        drawingPreviewRef.current = null
+        rectangleGestureRef.current = null
+      }
+    } else {
+      if (
+        preview?.type === 'ellipse' ||
+        preview?.type === 'datePriceRange' ||
+        (preview && isPositionDrawingType(preview.type))
+      )
+        drawingPreviewRef.current = null
+      rectangleGestureRef.current = null
+    }
     if (isTouch && touchPointersRef.current.size === 0)
       touchSequenceConsumedRef.current = false
   }
 
   const onPointerCancel = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    barClickCandidateRef.current = null
     const releaseCapture = (pointerId: number) => {
       if (typeof event.currentTarget.releasePointerCapture !== 'function')
         return
@@ -2582,14 +4088,197 @@ export function TradingChart({
   }
 
   const onPointerLeave = () => {
+    if (gridPanelContext?.syncCrosshair)
+      gridPanelContext.publishCrosshairTime(null)
     if (touchTrackingRef.current) return
     stateRef.current.dragClientX = null
     stateRef.current.crosshair = null
     schedule()
   }
 
+  const handleBarClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    const candidate = barClickCandidateRef.current
+    barClickCandidateRef.current = null
+    if (
+      !candidate?.eligible ||
+      candidate.moved ||
+      event.button !== 0 ||
+      drawingStateRef.current.tool !== 'cursor' ||
+      activeReplaySelecting ||
+      activeDialog !== null ||
+      onAxis(event)
+    )
+      return
+    const scene = drawingSceneRef.current
+    const bars = barsRef.current
+    if (!scene || !bars.length || !replayBars.length) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    const { geometry, viewport } = scene
+    if (
+      x < geometry.plotX ||
+      x >= geometry.plotX + geometry.plotWidth ||
+      y < 0 ||
+      y >= geometry.plotTotalHeight
+    )
+      return
+    const displayIndex = Math.max(
+      0,
+      Math.min(
+        bars.length - 1,
+        Math.round(
+          indexAtX(
+            x - geometry.plotX,
+            bars.length - 1,
+            viewport,
+            geometry.plotWidth,
+          ),
+        ),
+      ),
+    )
+    const displayBar = bars[displayIndex]
+    if (!displayBar) return
+    const bar = replayBars[sourceIndexAtOrBefore(replayBars, displayBar.time)]
+    if (!bar) return
+    const rawPrice = y < geometry.plotHeight ? scene.scale.fromY(y) : null
+    onBarClick?.({
+      time: bar.time,
+      bar,
+      price: rawPrice !== null && Number.isFinite(rawPrice) ? rawPrice : null,
+    })
+  }
+
+  const createLocalPriceAlert = (
+    price: number,
+    direction: PriceAlertDirection,
+  ) => {
+    const latest = bars.at(-1)
+    if (
+      latest === undefined ||
+      activeReplayIndex !== null ||
+      activeReplaySelecting
+    )
+      return
+    const alert = createPriceAlert(
+      `price-alert-${++priceAlertIdRef.current}`,
+      price,
+      direction,
+      latest.close,
+    )
+    if (!alert) return
+    const next = [...priceAlertsRef.current, alert]
+    priceAlertsRef.current = next
+    setPriceAlerts(next)
+    setPriceAlertAnnouncement('')
+    setPendingPriceAlert(null)
+    scheduleRef.current()
+  }
+
+  const removeLocalPriceAlert = (id: string) => {
+    const next = priceAlertsRef.current.filter((alert) => alert.id !== id)
+    priceAlertsRef.current = next
+    setPriceAlerts(next)
+    scheduleRef.current()
+  }
+
   const onPlotKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
+    if (
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      drawingStateRef.current.tool === 'cursor' &&
+      activeReplayIndex !== null &&
+      activeDialog === null
+    ) {
+      event.preventDefault()
+      setReplayPlaying(false)
+      const direction = event.key === 'ArrowLeft' ? -1 : 1
+      const nextIndex = Math.max(
+        0,
+        Math.min(bars.length - 1, activeReplayIndex + direction),
+      )
+      if (nextIndex !== activeReplayIndex) setReplayIndex(nextIndex)
+      return
+    }
+    if (
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      activeReplaySelecting
+    ) {
+      event.preventDefault()
+      return
+    }
+    if (
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      drawingStateRef.current.tool === 'cursor' &&
+      activeReplayIndex === null &&
+      !activeReplaySelecting &&
+      activeDialog === null
+    ) {
+      const state = stateRef.current
+      const bars = barsRef.current
+      if (!state.size || !state.viewport || bars.length === 0) return
+      const geometry = computeGeometry(
+        state.size.width,
+        state.size.height,
+        priceRef.current.side,
+        separateIndicatorCountRef.current,
+        marksRef.current.timescaleMarks.length,
+      )
+      const visible = visibleIndexRange(
+        bars.length,
+        state.viewport,
+        geometry.plotWidth,
+      )
+      if (visible.last < visible.first) return
+      const hadCrosshair = state.crosshair !== null
+      const rawIndex = hadCrosshair
+        ? Math.round(
+            indexAtX(
+              state.crosshair!.x - geometry.plotX,
+              bars.length - 1,
+              state.viewport,
+              geometry.plotWidth,
+            ),
+          )
+        : visible.last
+      const currentIndex = Math.max(
+        visible.first,
+        Math.min(visible.last, rawIndex),
+      )
+      const direction = event.key === 'ArrowLeft' ? -1 : 1
+      const nextIndex = Math.max(
+        visible.first,
+        Math.min(visible.last, currentIndex + direction),
+      )
+      const nextX =
+        geometry.plotX +
+        barCentreX(
+          nextIndex,
+          bars.length - 1,
+          state.viewport,
+          geometry.plotWidth,
+        )
+      const nextY = state.crosshair?.y ?? geometry.plotHeight / 2
+      event.preventDefault()
+      if (
+        hadCrosshair &&
+        state.crosshair?.x === nextX &&
+        state.crosshair.y === nextY
+      )
+        return
+      state.crosshair = { x: nextX, y: nextY }
+      if (gridPanelContext?.syncCrosshair)
+        gridPanelContext.publishCrosshairTime(bars[nextIndex]?.time ?? null)
+      schedule()
+    } else if (event.key === 'Escape') {
       if (clearMeasurement()) {
         event.preventDefault()
       } else if (drawingStateRef.current.tool === 'zoomIn') {
@@ -2605,6 +4294,12 @@ export function TradingChart({
         event.preventDefault()
       } else if (drawingStateRef.current.selectedId) {
         updateDrawingState((previous) => ({ ...previous, selectedId: null }))
+        event.preventDefault()
+      } else if (stateRef.current.crosshair) {
+        stateRef.current.crosshair = null
+        if (gridPanelContext?.syncCrosshair)
+          gridPanelContext.publishCrosshairTime(null)
+        schedule()
         event.preventDefault()
       }
     } else if (
@@ -2655,7 +4350,7 @@ export function TradingChart({
         if (series[middle]!.time <= time) low = middle
         else high = middle - 1
       }
-      const count = Math.min(DEFAULT_VISIBLE_BARS, series.length)
+      const count = Math.min(effectiveDefaultVisibleBars, series.length)
       const first = Math.max(
         0,
         Math.min(series.length - count, low - Math.floor(count / 2)),
@@ -2689,7 +4384,13 @@ export function TradingChart({
       schedule()
       return true
     },
-    [currentInterval, schedule],
+    [
+      computeGeometry,
+      currentInterval,
+      effectiveDefaultVisibleBars,
+      schedule,
+      setActiveRange,
+    ],
   )
 
   const submitGoTo = useCallback(
@@ -2708,7 +4409,16 @@ export function TradingChart({
       }
       setGoToMessage('No loaded bars are available at or before this UTC time.')
     },
-    [currentInterval, feed, locateTime, source],
+    [
+      currentInterval,
+      feed,
+      locateTime,
+      setActiveDialog,
+      setGoToLoading,
+      setGoToMessage,
+      setHistoryTarget,
+      source,
+    ],
   )
 
   useEffect(() => {
@@ -2769,14 +4479,10 @@ export function TradingChart({
           fullscreen.toggle()
           break
         case 'removeAllDrawings':
-          drawingPreviewRef.current = null
-          rectangleGestureRef.current = null
-          updateDrawingState((previous) => ({
-            ...previous,
-            objects: [],
-            selectedId: null,
-          }))
-          schedule()
+          clearAllDrawings()
+          break
+        case 'exportChartData':
+          performDataExport()
           break
         case 'downloadSnapshot':
           void performSnapshot('download')
@@ -2790,7 +4496,11 @@ export function TradingChart({
       effectiveLayoutStorage,
       fullscreen,
       performSnapshot,
+      performDataExport,
+      clearAllDrawings,
       schedule,
+      setActiveDialog,
+      setActiveRange,
       updateDrawingState,
     ],
   )
@@ -2804,6 +4514,7 @@ export function TradingChart({
       className={classes.join(' ')}
       role="group"
       aria-label={`${currentSymbol} chart`}
+      tabIndex={-1}
       data-touch-tracking={touchTracking ? 'true' : undefined}
       onKeyDown={onRootKeyDown}
       // React's style type has no slot for custom properties.
@@ -2915,9 +4626,17 @@ export function TradingChart({
         showOHLC={showOHLC}
         showChange={showChange}
         showVolume={showVolume}
+        showVolumeOverlay={showVolumeOverlay}
+        showHorizontalGrid={showHorizontalGrid}
+        showVerticalGrid={showVerticalGrid}
+        showLastPriceLine={showLastPriceLine}
         onShowOHLCChange={setShowOHLC}
         onShowChangeChange={setShowChange}
         onShowVolumeChange={setShowVolume}
+        onShowVolumeOverlayChange={setShowVolumeOverlay}
+        onShowHorizontalGridChange={setShowHorizontalGrid}
+        onShowVerticalGridChange={setShowVerticalGrid}
+        onShowLastPriceLineChange={setShowLastPriceLine}
         priceScale={priceScale}
         canLog={availability.canLog}
         canRelative={availability.canRelative}
@@ -2982,13 +4701,7 @@ export function TradingChart({
             }))
           }
           hasDrawings={drawingState.objects.length > 0}
-          onClearAll={() =>
-            updateDrawingState((previous) => ({
-              ...previous,
-              objects: [],
-              selectedId: null,
-            }))
-          }
+          onClearAll={clearAllDrawings}
           variables={variables}
         />
         <div className="tc-chart__main">
@@ -3006,7 +4719,7 @@ export function TradingChart({
               role="img"
               tabIndex={0}
               onKeyDown={onPlotKeyDown}
-              aria-label={`${currentSymbol} ${currentInterval} ${styleLabel} chart with ${bars.length} bars`}
+              aria-label={`${currentSymbol} ${currentInterval} ${styleLabel} chart with ${displayBars.length} bars`}
             >
               <canvas
                 ref={mainRef}
@@ -3022,15 +4735,96 @@ export function TradingChart({
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerCancel}
                 onPointerLeave={onPointerLeave}
+                onClick={handleBarClick}
                 onDoubleClick={onDoubleClick}
                 onContextMenu={(event) => {
-                  if (!onAxis(event)) return
+                  if (onAxis(event)) {
+                    event.preventDefault()
+                    setChartContextMenu(null)
+                    setTimeAxisMenu(null)
+                    setAxisMenu({ x: event.clientX, y: event.clientY })
+                    return
+                  }
+                  const scene = drawingSceneRef.current
+                  if (!scene) return
+                  const geometry = scene.geometry
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  const x = event.clientX - rect.left
+                  const y = event.clientY - rect.top
+                  if (
+                    x >= geometry.plotX &&
+                    x < geometry.plotX + geometry.plotWidth &&
+                    y >= geometry.timeAxisY &&
+                    y < geometry.height
+                  ) {
+                    event.preventDefault()
+                    setAxisMenu(null)
+                    setChartContextMenu(null)
+                    setTimeAxisMenu({ x: event.clientX, y: event.clientY })
+                    return
+                  }
+                  if (
+                    x < geometry.plotX ||
+                    x >= geometry.plotX + geometry.plotWidth ||
+                    y < 0 ||
+                    y >= geometry.plotTotalHeight
+                  )
+                    return
                   event.preventDefault()
+                  setAxisMenu(null)
                   setTimeAxisMenu(null)
-                  setAxisMenu({ x: event.clientX, y: event.clientY })
+                  const rawPrice =
+                    y < geometry.plotHeight ? scene.scale.fromY(y) : null
+                  setChartContextMenu({
+                    x: event.clientX,
+                    y: event.clientY,
+                    price:
+                      rawPrice !== null && Number.isFinite(rawPrice)
+                        ? rawPrice
+                        : null,
+                  })
                 }}
               />
             </div>
+            {feedData.connectionError && (
+              <div className="tc-chart__connection-error" role="alert">
+                <span>{feedData.connectionError}</span>
+                <button
+                  type="button"
+                  disabled={feedData.loading}
+                  onClick={feedData.retryConnection}
+                >
+                  Retry datafeed connection
+                </button>
+              </div>
+            )}
+            {feedData.historyError && (
+              <div className="tc-chart__history-error" role="alert">
+                <span>{feedData.historyError}</span>
+                <button
+                  type="button"
+                  disabled={feedData.loading}
+                  onClick={feedData.retryHistory}
+                >
+                  Retry history load
+                </button>
+              </div>
+            )}
+            {feedData.streamStatus === 'disconnected' && (
+              <div className="tc-chart__stream-status" role="status">
+                <span>Live updates disconnected.</span>
+                <button type="button" onClick={feedData.retryStream}>
+                  Retry live updates
+                </button>
+              </div>
+            )}
+            {feedData.historyEmpty &&
+              feedData.bars.length === 0 &&
+              !feedData.historyError && (
+                <div className="tc-chart__history-empty" role="status">
+                  No chart history is available.
+                </div>
+              )}
             <MarkOverlay
               ref={markOverlayRef}
               chartMarks={marks.chartMarks}
@@ -3055,6 +4849,7 @@ export function TradingChart({
               onIntervalSelect={selectInterval}
               intervalDisabled={!intervalControlsEnabled}
               variables={variables}
+              pricePrecision={effectivePricePrecision}
               showOHLC={showOHLC}
               showChange={showChange}
               showVolume={showVolume}
@@ -3068,7 +4863,7 @@ export function TradingChart({
             <IndicatorLegend
               ref={indicatorLegendRef}
               indicators={indicatorResults}
-              barCount={bars.length}
+              barCount={replayBars.length}
               settingsTriggerRef={indicatorSettingsTriggerRef}
               onOpenSettings={(instanceId) => {
                 setSelectedIndicatorId(instanceId)
@@ -3077,6 +4872,46 @@ export function TradingChart({
               onRemove={removeIndicator}
               touchTracking={touchTracking}
             />
+            {indicatorPaneGeometry?.indicatorPanes.map((pane, index) => {
+              const above =
+                index === 0
+                  ? 'price'
+                  : separateIndicatorResults[index - 1]!.definition.name
+              const below = separateIndicatorResults[index]!.definition.name
+              return (
+                <button
+                  key={`indicator-pane-separator-${index}`}
+                  type="button"
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label={`Resize ${above} and ${below} panes`}
+                  aria-valuemin={PANE_MIN_HEIGHT}
+                  aria-valuemax={PANE_MAX_HEIGHT}
+                  aria-valuenow={pane.height}
+                  aria-valuetext={`${pane.height} pixels`}
+                  className="tc-indicator-pane-separator"
+                  data-dragging={activePaneSeparator === index}
+                  style={{
+                    top: pane.top - PANE_GAP / 2 - 4,
+                    left: indicatorPaneGeometry.plotX,
+                    width: indicatorPaneGeometry.plotWidth,
+                  }}
+                  onPointerDown={(event) =>
+                    onPaneSeparatorPointerDown(index, event)
+                  }
+                  onPointerMove={(event) =>
+                    onPaneSeparatorPointerMove(index, event)
+                  }
+                  onPointerUp={(event) =>
+                    onPaneSeparatorPointerEnd(index, event)
+                  }
+                  onPointerCancel={(event) =>
+                    onPaneSeparatorPointerEnd(index, event)
+                  }
+                  onKeyDown={(event) => onPaneSeparatorKeyDown(index, event)}
+                />
+              )
+            })}
             <PriceScaleMenu
               {...axisControls}
               variables={variables}
@@ -3121,6 +4956,69 @@ export function TradingChart({
                 setActiveDialog('goTo')
               }}
             />
+            {chartContextMenu && (
+              <ChartContextMenu
+                point={chartContextMenu}
+                anchorRef={rootRef}
+                variables={variables}
+                hasDrawings={drawingState.objects.length > 0}
+                hasChartData={replayBars.length > 0}
+                hasPriceAlerts={priceAlerts.length > 0}
+                canCreatePriceAlert={
+                  chartContextMenu.price !== null &&
+                  bars.length > 0 &&
+                  drawingState.tool === 'cursor' &&
+                  activeReplayIndex === null &&
+                  !activeReplaySelecting
+                }
+                hideAllDrawings={drawingState.hideAll}
+                onClose={() => setChartContextMenu(null)}
+                onResetView={() => {
+                  stateRef.current.viewport = null
+                  stateRef.current.crosshair = null
+                  setActiveRange(null)
+                  schedule()
+                }}
+                onExportData={performDataExport}
+                onAddPriceAlert={() => {
+                  setPendingPriceAlert(chartContextMenu.price)
+                  setChartContextMenu(null)
+                  setActiveDialog('priceAlerts')
+                }}
+                onManagePriceAlerts={() => {
+                  setPendingPriceAlert(null)
+                  setChartContextMenu(null)
+                  setActiveDialog('priceAlerts')
+                }}
+                onAddTextNote={() => {
+                  drawingPreviewRef.current = null
+                  rectangleGestureRef.current = null
+                  updateDrawingState((previous) => ({
+                    ...previous,
+                    tool: 'text',
+                  }))
+                  schedule()
+                }}
+                onOpenObjectTree={() => setActiveDialog('objectTree')}
+                onOpenSettings={() => setActiveDialog('settings')}
+                onToggleDrawingVisibility={() =>
+                  updateDrawingState((previous) => ({
+                    ...previous,
+                    hideAll: !previous.hideAll,
+                  }))
+                }
+                onRemoveAllDrawings={clearAllDrawings}
+              />
+            )}
+            {priceAlertAnnouncement && (
+              <div
+                className="tc-chart__price-alert-announcement"
+                role="status"
+                aria-live="polite"
+              >
+                {priceAlertAnnouncement}
+              </div>
+            )}
             <TouchNavigationControls
               open={touchNavigationOpen}
               onClose={() => setTouchNavigationOpen(false)}
@@ -3134,7 +5032,26 @@ export function TradingChart({
             {...axisControls}
             activeRange={selectedRange}
             onRangeSelect={selectRange}
-            rangesDisabled={!intervalControlsEnabled}
+            showGoToLatest={showGoToLatest}
+            onGoToLatest={goToLatest}
+            rangesDisabled={
+              !intervalControlsEnabled ||
+              activeReplayIndex !== null ||
+              activeReplaySelecting
+            }
+            replayEnabled={bars.length >= 2}
+            replayActive={activeReplayIndex !== null}
+            replaySelecting={activeReplaySelecting}
+            replayPlaying={activeReplayPlaying}
+            replayPosition={activeReplayIndex ?? 0}
+            replayTotal={bars.length}
+            replaySpeed={replaySpeed}
+            onReplaySpeedChange={setReplaySpeed}
+            onReplayStart={beginReplaySelection}
+            onReplayCancelSelection={cancelReplaySelection}
+            onReplayPlayPause={toggleReplayPlaying}
+            onReplayStep={stepReplay}
+            onReplayExit={exitReplay}
             goToRef={goToTriggerRef}
             timezoneRef={timezoneTriggerRef}
             timezoneLabel={timezoneLabel}
@@ -3216,6 +5133,21 @@ export function TradingChart({
               setTimezoneSelection(next)
               setActiveDialog(null)
             }}
+          />
+          <PriceAlertsDialog
+            key={`${activeDialog === 'priceAlerts' ? 'open' : 'closed'}:${pendingPriceAlert ?? ''}`}
+            open={activeDialog === 'priceAlerts'}
+            triggerRef={stageRef}
+            variables={variables}
+            initialPrice={pendingPriceAlert}
+            alerts={priceAlerts}
+            pricePrecision={effectivePricePrecision}
+            onClose={() => {
+              setPendingPriceAlert(null)
+              setActiveDialog(null)
+            }}
+            onCreate={createLocalPriceAlert}
+            onRemove={removeLocalPriceAlert}
           />
           {(() => {
             const selected = activeIndicatorConfigs.find(

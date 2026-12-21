@@ -3,7 +3,8 @@
  *
  * jsdom has no canvas implementation, so the unit tests render into a fake
  * context that records every draw call together with a snapshot of the style
- * state (fill/stroke colours, font, dash pattern) at the moment of the call.
+ * state (fill/stroke colours, line width, font and dash pattern) at the moment
+ * of the call.
  */
 
 export interface FakeDrawCall {
@@ -12,8 +13,10 @@ export interface FakeDrawCall {
   style: {
     fillStyle?: unknown
     strokeStyle?: unknown
+    lineWidth?: unknown
     font?: unknown
     lineDash?: unknown
+    globalAlpha?: unknown
   }
 }
 
@@ -26,8 +29,10 @@ export function createFake2DContext(): Fake2DContext {
   const snapshot = () => ({
     fillStyle: state.fillStyle,
     strokeStyle: state.strokeStyle,
+    lineWidth: state.lineWidth,
     font: state.font,
     lineDash: state.lineDash,
+    globalAlpha: state.globalAlpha,
   })
   const record =
     (op: string) =>
@@ -53,6 +58,7 @@ export function createFake2DContext(): Fake2DContext {
     strokeRect: record('strokeRect'),
     clearRect: record('clearRect'),
     rect: record('rect'),
+    ellipse: record('ellipse'),
     arc: record('arc'),
     fillText: record('fillText'),
     strokeText: record('strokeText'),

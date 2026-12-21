@@ -1,16 +1,42 @@
 export type IconMarkerType =
   'starMarker' | 'flagMarker' | 'circleMarker' | 'arrowMarker'
+export type PositionDrawingType = 'longPosition' | 'shortPosition'
 
 export type DrawingType =
   | 'trendLine'
   | 'horizontalLine'
+  | 'horizontalRay'
+  | 'verticalLine'
+  | 'crossLine'
+  | 'extendedLine'
+  | 'parallelChannel'
+  | 'pitchfork'
+  | 'trianglePattern'
+  | 'headAndShouldersPattern'
+  | 'doubleTopBottomPattern'
+  | 'elliottImpulseWave'
+  | 'elliottCorrectionWave'
+  | 'fibonacciExtension'
   | 'ray'
   | 'rectangle'
+  | 'ellipse'
+  | 'fibonacciFan'
+  | 'fibonacciTimeZones'
   | 'fibonacciRetracement'
   | 'text'
   | 'priceRange'
+  | 'datePriceRange'
+  | 'anchoredVwap'
+  | 'fixedRangeVolumeProfile'
+  | PositionDrawingType
   | IconMarkerType
 export type DrawingTool = 'cursor' | 'measure' | 'zoomIn' | DrawingType
+
+export function isPositionDrawingType(
+  type: string,
+): type is PositionDrawingType {
+  return type === 'longPosition' || type === 'shortPosition'
+}
 
 export function isIconMarkerType(type: string): type is IconMarkerType {
   return (

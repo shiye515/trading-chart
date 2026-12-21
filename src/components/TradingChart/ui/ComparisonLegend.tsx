@@ -5,6 +5,7 @@ import {
   type ReactElement,
 } from 'react'
 import type { NormalizedComparisonSeries } from '../comparison.js'
+import type { DatafeedStreamStatus } from '../datafeed.js'
 
 export type ComparisonLegendStatus = 'loading' | 'ready' | 'unavailable'
 
@@ -13,6 +14,12 @@ export interface ComparisonLegendItem {
   title: string
   color: string
   status: ComparisonLegendStatus
+  streamStatus?: DatafeedStreamStatus | null
+  onRetry?: () => void
+  connectionError?: string | null
+  historyError?: string | null
+  onRetryConnection?: () => void
+  onRetryHistory?: () => void
 }
 
 export interface ComparisonLegendHandle {
@@ -100,6 +107,60 @@ export const ComparisonLegend = forwardRef<
             />
             <span className="tc-comparison-legend__name">{item.title}</span>
             <span className="tc-comparison-legend__value">{displayValue}</span>
+            {item.connectionError && (
+              <>
+                <span
+                  className="tc-comparison-legend__error-status"
+                  role="status"
+                >
+                  {item.connectionError}
+                </span>
+                <button
+                  type="button"
+                  className="tc-comparison-legend__retry"
+                  aria-label={`Retry ${item.symbol} connection`}
+                  onClick={item.onRetryConnection}
+                >
+                  Retry
+                </button>
+              </>
+            )}
+            {item.historyError && (
+              <>
+                <span
+                  className="tc-comparison-legend__error-status"
+                  role="status"
+                >
+                  {item.historyError}
+                </span>
+                <button
+                  type="button"
+                  className="tc-comparison-legend__retry"
+                  aria-label={`Retry ${item.symbol} history`}
+                  onClick={item.onRetryHistory}
+                >
+                  Retry
+                </button>
+              </>
+            )}
+            {item.streamStatus === 'disconnected' && (
+              <>
+                <span
+                  className="tc-comparison-legend__stream-status"
+                  role="status"
+                >
+                  Live updates disconnected
+                </span>
+                <button
+                  type="button"
+                  className="tc-comparison-legend__retry"
+                  aria-label={`Retry ${item.symbol} live updates`}
+                  onClick={item.onRetry}
+                >
+                  Retry
+                </button>
+              </>
+            )}
             <button
               type="button"
               aria-label={`Remove ${item.symbol} comparison`}

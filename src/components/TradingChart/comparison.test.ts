@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Bar } from './model.js'
-import { normalizeComparisonSeries } from './comparison.js'
+import {
+  comparisonSeriesThroughTime,
+  normalizeComparisonSeries,
+} from './comparison.js'
 
 const bar = (time: number, close: number): Bar => ({
   time,
@@ -19,6 +22,13 @@ const comparison = (bars: readonly Bar[]) => ({
 })
 
 describe('normalizeComparisonSeries', () => {
+  it('limits comparison bars to the replay cursor without mutating the source', () => {
+    const source = comparison([bar(10, 50), bar(20, 55), bar(30, 60)])
+    const result = comparisonSeriesThroughTime([source], 20)
+    expect(result[0]!.bars.map((item) => item.time)).toEqual([10, 20])
+    expect(source.bars).toHaveLength(3)
+  })
+
   it('rebases comparison closes into primary price units and percent changes', () => {
     const primary = [bar(10, 100), bar(20, 110), bar(30, 120)]
     const result = normalizeComparisonSeries(

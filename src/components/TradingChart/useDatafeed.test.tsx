@@ -1,7 +1,13 @@
 import { StrictMode } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Datafeed, HistoryResult, SymbolInfo } from './datafeed.js'
+import type {
+  Datafeed,
+  DatafeedConfiguration,
+  DatafeedStreamStatus,
+  HistoryResult,
+  SymbolInfo,
+} from './datafeed.js'
 import type { Interval } from './intervals.js'
 import type { Bar } from './model.js'
 import type { SessionMode } from './sessions.js'
@@ -67,6 +73,42 @@ afterEach(() => {
 })
 
 describe('history windows', () => {
+  it('requests the configured history depth and takes available bars when history ends first', async () => {
+    const feed = source()
+    const available = Array.from({ length: 11 }, (_, index) => bar(index - 10))
+    feed.getBars.mockResolvedValue({ bars: available, noData: true })
+    const { result } = renderHook(() =>
+      useDatafeed(feed, 'A', '1m', null, 'regular', null, 900),
+    )
+    await flush()
+    expect(feed.getBars).toHaveBeenCalledWith(info, {
+      from: now - 899 * minute,
+      to: now + minute,
+      countBack: 900,
+    })
+    expect(result.current.bars).toHaveLength(11)
+    expect(result.current.loading).toBe(false)
+  })
+
+  it('uses the configured bar count for the next left-edge page', async () => {
+    const feed = source()
+    const initial = Array.from({ length: 900 }, (_, index) => bar(index - 899))
+    feed.getBars
+      .mockResolvedValueOnce({ bars: initial, noData: false })
+      .mockResolvedValueOnce({ bars: [bar(-900)], noData: true })
+    const { result } = renderHook(() =>
+      useDatafeed(feed, 'A', '1m', null, 'regular', null, 900),
+    )
+    await flush()
+    expect(result.current.bars).toHaveLength(900)
+    act(() => result.current.loadMore())
+    await flush()
+    expect(feed.getBars).toHaveBeenCalledTimes(2)
+    expect(feed.getBars.mock.calls[1]![1].countBack).toBe(900)
+    expect(feed.getBars.mock.calls[1]![1].to).toBe(initial[0]!.time)
+    expect(result.current.bars).toHaveLength(901)
+  })
+
   it('completes the oldest visible bucket and caps each page at one week', async () => {
     const feed = source()
     feed.getBars.mockImplementation(async (_, { from, countBack }) => ({
@@ -185,9 +227,373 @@ describe('history windows', () => {
     await flush()
     expect(result.current.bars).toEqual([])
     expect(result.current.loading).toBe(false)
+    expect(result.current.historyError).toBe('Could not load chart history.')
+    expect(result.current.historyEmpty).toBe(false)
     act(() => feed.subscribeBars.mock.calls[0][1](bar(1)))
     expect(result.current.bars).toEqual([bar(1)])
+    expect(result.current.historyError).toBe('Could not load chart history.')
+    expect(result.current.historyEmpty).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('accepts an empty terminal page and clears its empty state when live data arrives', async () => {
+    const feed = source()
+    feed.getBars.mockResolvedValue({ bars: [], noData: true })
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    expect(result.current.bars).toEqual([])
+    expect(result.current.loading).toBe(false)
+    expect(result.current.historyError).toBeNull()
+    expect(result.current.historyEmpty).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+
+    act(() => feed.subscribeBars.mock.calls[0][1](bar(0)))
+    expect(result.current.bars).toEqual([bar(0)])
+    expect(result.current.historyEmpty).toBe(false)
+  })
+
+  it('keeps existing bars when an older terminal page is empty', async () => {
+    const feed = source()
+    const initialBars = Array.from({ length: 650 }, (_, index) =>
+      bar(index - 649),
+    )
+    feed.getBars
+      .mockResolvedValueOnce({ bars: initialBars, noData: false })
+      .mockResolvedValueOnce({ bars: [], noData: true })
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    act(() => result.current.loadMore())
+    await flush()
+    expect(result.current.bars).toHaveLength(650)
+    expect(result.current.historyError).toBeNull()
+    expect(result.current.historyEmpty).toBe(false)
+    expect(feed.getBars).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('publishes an initial history error and clears it after a manual retry succeeds', async () => {
+    const feed = source()
+    feed.getBars
+      .mockRejectedValueOnce(new Error('provider details are not exposed'))
+      .mockResolvedValueOnce({ bars: [bar(0)], noData: true })
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    expect(result.current.historyError).toBe('Could not load chart history.')
+    expect(result.current.bars).toEqual([])
+    expect(result.current.loading).toBe(false)
+    expect(feed.getBars).toHaveBeenCalledOnce()
+
+    await act(async () => {
+      result.current.retryHistory()
+      await flush()
+    })
+    expect(result.current.historyError).toBeNull()
+    expect(result.current.bars).toEqual([bar(0)])
+    expect(feed.getBars).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves loaded bars and exposes invalid later-page errors without retrying automatically', async () => {
+    const feed = source()
+    const initialBars = Array.from({ length: 650 }, (_, index) =>
+      bar(index - 649),
+    )
+    feed.getBars
+      .mockResolvedValueOnce({ bars: initialBars, noData: false })
+      .mockResolvedValueOnce({ bars: [], noData: false })
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    expect(result.current.bars).toHaveLength(650)
+    act(() => result.current.loadMore())
+    await flush()
+    expect(result.current.historyError).toBe('Could not load chart history.')
+    expect(result.current.bars).toHaveLength(650)
+    expect(feed.getBars).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps the retry error available when a manual retry fails again', async () => {
+    const feed = source()
+    feed.getBars
+      .mockRejectedValueOnce(new Error('first failure'))
+      .mockRejectedValueOnce(new Error('second failure'))
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    expect(result.current.historyError).toBe('Could not load chart history.')
+    await act(async () => {
+      result.current.retryHistory()
+      await flush()
+    })
+    expect(result.current.historyError).toBe('Could not load chart history.')
+    expect(result.current.bars).toEqual([])
+    expect(feed.getBars).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('connection setup', () => {
+  it('surfaces onReady failure and starts history/subscription after a successful retry', async () => {
+    const feed = source()
+    feed.onReady
+      .mockRejectedValueOnce(new Error('provider details are not exposed'))
+      .mockResolvedValueOnce({ baseInterval: '1m' })
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    expect(result.current.connectionError).toBe(
+      'Could not connect to chart data.',
+    )
+    expect(feed.resolveSymbol).not.toHaveBeenCalled()
+    expect(feed.getBars).not.toHaveBeenCalled()
+    expect(feed.subscribeBars).not.toHaveBeenCalled()
+
+    await act(async () => {
+      result.current.retryConnection()
+      await flush()
+    })
+    expect(result.current.connectionError).toBeNull()
+    expect(feed.onReady).toHaveBeenCalledTimes(2)
+    expect(feed.resolveSymbol).toHaveBeenCalledOnce()
+    expect(feed.getBars).toHaveBeenCalledOnce()
+    expect(feed.subscribeBars).toHaveBeenCalledOnce()
+  })
+
+  it('keeps resolveSymbol and unsupported base-interval failures retryable', async () => {
+    const feed = source()
+    feed.resolveSymbol
+      .mockRejectedValueOnce(new Error('symbol unavailable'))
+      .mockRejectedValueOnce(new Error('still unavailable'))
+    const { result, unmount } = renderHook(() =>
+      useDatafeed(feed, 'A', '1m', null),
+    )
+    await flush()
+    expect(result.current.connectionError).toBe(
+      'Could not connect to chart data.',
+    )
+    expect(feed.getBars).not.toHaveBeenCalled()
+    expect(feed.subscribeBars).not.toHaveBeenCalled()
+    await act(async () => {
+      result.current.retryConnection()
+      await flush()
+    })
+    expect(result.current.connectionError).toBe(
+      'Could not connect to chart data.',
+    )
+    expect(feed.resolveSymbol).toHaveBeenCalledTimes(2)
+    expect(feed.getBars).not.toHaveBeenCalled()
+    unmount()
+
+    const badIntervalFeed = source()
+    badIntervalFeed.onReady.mockResolvedValue({
+      baseInterval: '5m',
+    } as unknown as DatafeedConfiguration)
+    const badInterval = renderHook(() =>
+      useDatafeed(badIntervalFeed, 'A', '1m', null),
+    )
+    await flush()
+    expect(badInterval.result.current.connectionError).toBe(
+      'Could not connect to chart data.',
+    )
+    expect(badIntervalFeed.resolveSymbol).toHaveBeenCalledOnce()
+    expect(badIntervalFeed.getBars).not.toHaveBeenCalled()
+    expect(badIntervalFeed.subscribeBars).not.toHaveBeenCalled()
+    badInterval.unmount()
+  })
+})
+
+describe('stream status', () => {
+  it('treats a successful legacy subscription as connected', async () => {
+    const feed = source()
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    expect(result.current.streamStatus).toBe('connected')
+  })
+
+  it('retries a disconnected stream with a new id and ignores stale events without refetching history', async () => {
+    const feed = source()
+    feed.getBars.mockResolvedValue({ bars: [bar(0)], noData: true })
+    const statusCallbacks: Array<(status: DatafeedStreamStatus) => void> = []
+    const barCallbacks: Array<(next: Bar) => void> = []
+    const subscriberIds: string[] = []
+    feed.subscribeBars.mockImplementation(
+      (_, onBar, subscriberId, onStatus) => {
+        subscriberIds.push(subscriberId)
+        barCallbacks.push(onBar)
+        if (onStatus) statusCallbacks.push(onStatus)
+        if (subscriberIds.length === 2) onStatus?.('connected')
+      },
+    )
+    const { result } = renderHook(() => useDatafeed(feed, 'A', '1m', null))
+    await flush()
+    expect(result.current.streamStatus).toBe('connected')
+    expect(result.current.bars).toEqual([bar(0)])
+
+    act(() => statusCallbacks[0]!('disconnected'))
+    expect(result.current.streamStatus).toBe('disconnected')
+    act(() => result.current.retryStream())
+    expect(subscriberIds).toHaveLength(2)
+    expect(subscriberIds[1]).not.toBe(subscriberIds[0])
+    expect(feed.unsubscribeBars).toHaveBeenCalledExactlyOnceWith(
+      subscriberIds[0],
+    )
+    expect(feed.getBars).toHaveBeenCalledOnce()
+    expect(result.current.streamStatus).toBe('connected')
+    expect(result.current.bars).toEqual([bar(0)])
+
+    act(() => {
+      statusCallbacks[0]!('disconnected')
+      barCallbacks[0]!(bar(1))
+    })
+    expect(result.current.streamStatus).toBe('connected')
+    expect(result.current.bars).toEqual([bar(0)])
+    act(() => statusCallbacks[1]!('disconnected'))
+    expect(result.current.streamStatus).toBe('disconnected')
+  })
+
+  it('exposes independent retry actions for comparison sessions', async () => {
+    const feed = source()
+    feed.resolveSymbol.mockImplementation(async (symbol) => ({
+      ...info,
+      symbol,
+    }))
+    feed.getBars.mockResolvedValue({ bars: [bar(0)], noData: true })
+    const subscriptions = new Map<
+      string,
+      Array<{
+        id: string
+        onBar: (next: Bar) => void
+        onStatus: (status: DatafeedStreamStatus) => void
+      }>
+    >()
+    feed.subscribeBars.mockImplementation((resolved, onBar, id, onStatus) => {
+      if (!onStatus) throw new Error('status callback is required')
+      const items = subscriptions.get(resolved.symbol) ?? []
+      items.push({ id, onBar, onStatus })
+      subscriptions.set(resolved.symbol, items)
+      onStatus('connected')
+    })
+    const { result } = renderHook(() =>
+      useComparisonDatafeeds(feed, ['A', 'B'], '1m', null),
+    )
+    await flush()
+    expect(result.current.get('A')?.streamStatus).toBe('connected')
+    expect(result.current.get('B')?.streamStatus).toBe('connected')
+    expect(feed.getBars).toHaveBeenCalledTimes(2)
+
+    const oldA = subscriptions.get('A')![0]!
+    act(() => oldA.onStatus('disconnected'))
+    expect(result.current.get('A')?.streamStatus).toBe('disconnected')
+    expect(result.current.get('B')?.streamStatus).toBe('connected')
+    act(() => result.current.get('A')?.retryStream())
+    const newA = subscriptions.get('A')![1]!
+    expect(newA.id).not.toBe(oldA.id)
+    expect(feed.unsubscribeBars).toHaveBeenCalledExactlyOnceWith(oldA.id)
+    expect(feed.getBars).toHaveBeenCalledTimes(2)
+    expect(result.current.get('A')?.streamStatus).toBe('connected')
+    expect(result.current.get('A')?.bars).toEqual([bar(0)])
+    expect(result.current.get('B')?.streamStatus).toBe('connected')
+
+    act(() => {
+      oldA.onStatus('disconnected')
+      oldA.onBar(bar(1))
+    })
+    expect(result.current.get('A')?.streamStatus).toBe('connected')
+    expect(result.current.get('A')?.bars).toEqual([bar(0)])
+    expect(result.current.get('B')?.bars).toEqual([bar(0)])
+  })
+})
+
+describe('comparison error retries', () => {
+  it('retries connection setup only for the failed comparison symbol', async () => {
+    const feed = source()
+    let failA = true
+    feed.resolveSymbol.mockImplementation(async (symbol) => {
+      if (symbol === 'A' && failA) {
+        failA = false
+        throw new Error('temporary resolution failure')
+      }
+      return { ...info, symbol }
+    })
+    const subscribedSymbols: string[] = []
+    feed.subscribeBars.mockImplementation((resolved, _onBar, _id, onStatus) => {
+      subscribedSymbols.push(resolved.symbol)
+      onStatus?.('connected')
+    })
+    const { result } = renderHook(() =>
+      useComparisonDatafeeds(feed, ['A', 'B'], '1m', null),
+    )
+    await flush()
+    expect(result.current.get('A')?.connectionError).toBe(
+      'Could not connect to chart data.',
+    )
+    expect(result.current.get('A')?.info).toBeNull()
+    expect(result.current.get('B')?.connectionError).toBeNull()
+    expect(
+      feed.getBars.mock.calls.filter(([resolved]) => resolved.symbol === 'A'),
+    ).toHaveLength(0)
+    expect(
+      feed.getBars.mock.calls.filter(([resolved]) => resolved.symbol === 'B'),
+    ).toHaveLength(1)
+
+    act(() => result.current.get('A')?.retryConnection())
+    await flush()
+    expect(result.current.get('A')?.connectionError).toBeNull()
+    expect(result.current.get('A')?.info?.symbol).toBe('A')
+    expect(
+      feed.resolveSymbol.mock.calls.filter(([symbol]) => symbol === 'A'),
+    ).toHaveLength(2)
+    expect(
+      feed.resolveSymbol.mock.calls.filter(([symbol]) => symbol === 'B'),
+    ).toHaveLength(1)
+    expect(
+      feed.getBars.mock.calls.filter(([resolved]) => resolved.symbol === 'A'),
+    ).toHaveLength(1)
+    expect(
+      feed.getBars.mock.calls.filter(([resolved]) => resolved.symbol === 'B'),
+    ).toHaveLength(1)
+    expect(subscribedSymbols.sort()).toEqual(['A', 'B'])
+  })
+
+  it('retries failed history without re-resolving or re-subscribing', async () => {
+    const feed = source()
+    let failAHistory = true
+    feed.resolveSymbol.mockImplementation(async (symbol) => ({
+      ...info,
+      symbol,
+    }))
+    feed.getBars.mockImplementation(async (resolved) => {
+      if (resolved.symbol === 'A' && failAHistory) {
+        failAHistory = false
+        throw new Error('temporary history failure')
+      }
+      return { bars: [bar(0)], noData: true }
+    })
+    const subscribedSymbols: string[] = []
+    feed.subscribeBars.mockImplementation((resolved, _onBar, _id, onStatus) => {
+      subscribedSymbols.push(resolved.symbol)
+      onStatus?.('connected')
+    })
+    const { result } = renderHook(() =>
+      useComparisonDatafeeds(feed, ['A', 'B'], '1m', null),
+    )
+    await flush()
+    expect(result.current.get('A')?.historyError).toBe(
+      'Could not load chart history.',
+    )
+    expect(result.current.get('A')?.bars).toEqual([])
+    expect(result.current.get('B')?.bars).toEqual([bar(0)])
+
+    act(() => result.current.get('A')?.retryHistory())
+    await flush()
+    expect(result.current.get('A')?.historyError).toBeNull()
+    expect(result.current.get('A')?.bars).toEqual([bar(0)])
+    expect(
+      feed.resolveSymbol.mock.calls.filter(([symbol]) => symbol === 'A'),
+    ).toHaveLength(1)
+    expect(
+      feed.getBars.mock.calls.filter(([resolved]) => resolved.symbol === 'A'),
+    ).toHaveLength(2)
+    expect(
+      feed.getBars.mock.calls.filter(([resolved]) => resolved.symbol === 'B'),
+    ).toHaveLength(1)
+    expect(subscribedSymbols).toEqual(['A', 'B'])
   })
 })
 
@@ -256,6 +662,108 @@ describe('session filtering', () => {
     await flush()
     expect(result.current.bars.map((item) => item.close)).toEqual([10, 12, 20])
   })
+
+  it('filters Extended minutes by the exchange extended schedule and rebuilds locally', async () => {
+    const feed = source()
+    const marketInfo = {
+      ...info,
+      session: '1000-1100:1',
+      extendedSession: '0900-1200:1',
+    }
+    const minutes = [bar(-66, 6), bar(-64, 5), bar(-5, 4), bar(-4, 3)]
+    feed.resolveSymbol.mockResolvedValue(marketInfo)
+    feed.getBars.mockResolvedValue({ bars: minutes, noData: true })
+    const { result, rerender } = renderHook(
+      (mode: SessionMode) => useDatafeed(feed, 'A', '5m', null, mode),
+      { initialProps: 'regular' as SessionMode },
+    )
+    await flush()
+    expect(result.current.bars).toEqual([
+      { time: now - 4 * minute, open: 3, high: 3, low: 3, close: 3, volume: 3 },
+    ])
+
+    rerender('extended')
+    await flush()
+    expect(result.current.bars).toEqual([
+      {
+        time: now - 64 * minute,
+        open: 5,
+        high: 5,
+        low: 5,
+        close: 5,
+        volume: 5,
+      },
+      { time: now - 9 * minute, open: 4, high: 4, low: 4, close: 4, volume: 4 },
+      { time: now - 4 * minute, open: 3, high: 3, low: 3, close: 3, volume: 3 },
+    ])
+    expect(feed.getBars).toHaveBeenCalledOnce()
+    expect(feed.subscribeBars).toHaveBeenCalledOnce()
+
+    rerender('regular')
+    await flush()
+    expect(result.current.bars).toEqual([
+      { time: now - 4 * minute, open: 3, high: 3, low: 3, close: 3, volume: 3 },
+    ])
+    expect(feed.getBars).toHaveBeenCalledOnce()
+    expect(feed.subscribeBars).toHaveBeenCalledOnce()
+  })
+
+  it.each(['invalid-session', '24x7'] as const)(
+    'falls back to all returned minutes for extendedSession=%s',
+    async (extendedSession) => {
+      const feed = source()
+      feed.resolveSymbol.mockResolvedValue({
+        ...info,
+        session: '1000-1100:1',
+        extendedSession,
+      })
+      feed.getBars.mockResolvedValue({
+        bars: [bar(-66, 6), bar(-4, 3)],
+        noData: true,
+      })
+      const { result } = renderHook(() =>
+        useDatafeed(feed, 'A', '5m', null, 'extended'),
+      )
+      await flush()
+      expect(result.current.bars).toEqual([
+        {
+          time: now - 69 * minute,
+          open: 6,
+          high: 6,
+          low: 6,
+          close: 6,
+          volume: 6,
+        },
+        {
+          time: now - 4 * minute,
+          open: 3,
+          high: 3,
+          low: 3,
+          close: 3,
+          volume: 3,
+        },
+      ])
+    },
+  )
+
+  it('filters Extended schedule in the exchange timezone', async () => {
+    const feed = source()
+    feed.resolveSymbol.mockResolvedValue({
+      ...info,
+      timezone: 'America/New_York',
+      session: '0930-1600:23456',
+      extendedSession: '0400-0600:1',
+    })
+    feed.getBars.mockResolvedValue({
+      bars: [bar(-65, 5), bar(-64, 10), bar(0, 15)],
+      noData: true,
+    })
+    const { result } = renderHook(() =>
+      useDatafeed(feed, 'A', '1m', null, 'extended'),
+    )
+    await flush()
+    expect(result.current.bars.map((item) => item.close)).toEqual([10, 15])
+  })
 })
 
 describe('stream ownership', () => {
@@ -278,16 +786,24 @@ describe('stream ownership', () => {
 
   it('shows history even if subscribing throws', async () => {
     const feed = source()
+    let attempts = 0
     feed.subscribeBars.mockImplementation(() => {
-      throw new Error('offline')
+      attempts += 1
+      if (attempts === 1) throw new Error('offline')
     })
     const { result, unmount } = renderHook(() =>
       useDatafeed(feed, 'A', '1m', null),
     )
     await flush()
     expect(result.current.bars).toEqual([bar(0)])
+    expect(result.current.streamStatus).toBe('disconnected')
+    expect(feed.getBars).toHaveBeenCalledOnce()
+    act(() => result.current.retryStream())
+    expect(feed.subscribeBars).toHaveBeenCalledTimes(2)
+    expect(feed.getBars).toHaveBeenCalledOnce()
+    expect(result.current.streamStatus).toBe('connected')
     unmount()
-    expect(feed.unsubscribeBars).not.toHaveBeenCalled()
+    expect(feed.unsubscribeBars).toHaveBeenCalledOnce()
   })
 
   it('flushes buffered snapshots after a rejected history request', async () => {
@@ -432,6 +948,7 @@ describe('stream ownership', () => {
       resolved,
       expect.any(Function),
       expect.any(String),
+      expect.any(Function),
     )
     expect(result.current).toMatchObject({ configuration, info: resolved })
   })

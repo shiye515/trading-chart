@@ -2,7 +2,9 @@ import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   createSyntheticDatafeed,
+  createLocalStorageChartGridWorkspaceStorage,
   TradingChart,
+  TradingChartGrid,
   type Bar,
   type ChartLayoutRecord,
   type Datafeed,
@@ -12,16 +14,25 @@ import {
   type MarkRequest,
   type ChartMark,
   type TimescaleMark,
+  type TimeRange,
 } from '../src/index.js'
 import { bucketStart } from '../src/components/TradingChart/aggregation.js'
 import { addIntervals } from '../src/components/TradingChart/intervals.js'
 
 const demoDatafeed = createSyntheticDatafeed()
+const playgroundGridLayoutStorage = createLocalStorageChartGridWorkspaceStorage(
+  window.localStorage,
+)
 const sessionDatafeed: Datafeed = {
   ...demoDatafeed,
   async resolveSymbol(symbol) {
     const info = await demoDatafeed.resolveSymbol(symbol)
-    return { ...info, timezone: 'America/New_York', session: '0930-1600:23456' }
+    return {
+      ...info,
+      timezone: 'America/New_York',
+      session: '0930-1600:23456',
+      extendedSession: '0400-2000:23456',
+    }
   },
 }
 const customLayouts = new Map<string, ChartLayoutRecord>()
@@ -150,6 +161,9 @@ if (!rootElement) throw new Error('missing #root element')
 function Playground() {
   const [dark, setDark] = useState(false)
   const [eventSymbol, setEventSymbol] = useState<'DEMO' | 'ALT'>('DEMO')
+  const [controlledPrimarySymbol, setControlledPrimarySymbol] = useState('DEMO')
+  const [controlledPrimaryVisibleRange, setControlledPrimaryVisibleRange] =
+    useState<TimeRange | undefined>(undefined)
   const [mode, setMode] = useState<'24x7' | 'session' | 'events' | 'static'>(
     '24x7',
   )
@@ -161,82 +175,148 @@ function Playground() {
   const scrollTest = new URLSearchParams(window.location.search).has(
     'scroll-test',
   )
-  const chart =
-    mode === 'static' ? (
-      <TradingChart
-        key={mode}
-        data={staticBars}
-        defaultInterval="1h"
-        theme={dark ? 'dark' : 'light'}
-        layoutStorage={layoutStorage}
-        indicatorTemplateStorage={playgroundIndicatorTemplateStorage}
-      />
-    ) : (
-      <TradingChart
-        key={mode}
-        datafeed={
+  const chart = (
+    <TradingChartGrid
+      defaultLayout="single"
+      gridLayoutStorage={playgroundGridLayoutStorage}
+      syncCrosshair
+      syncInterval
+      syncPriceScale
+      syncSymbol
+      syncTimeScale
+    >
+      {Array.from({ length: 4 }, (_, index) => {
+        const key = `${mode}-${index}`
+        const defaultInterval = mode === 'static' || index === 3 ? '1h' : '5m'
+        const chartProps = {
+          defaultInterval,
+          theme: dark ? 'dark' : 'light',
+          layoutStorage,
+          indicatorTemplateStorage: playgroundIndicatorTemplateStorage,
+        } as const
+        if (mode === 'static')
+          return (
+            <TradingChart
+              key={key}
+              {...chartProps}
+              data={staticBars}
+              visibleTimeRange={
+                index === 0 ? controlledPrimaryVisibleRange : undefined
+              }
+              onVisibleTimeRangeChange={
+                index === 0 ? setControlledPrimaryVisibleRange : undefined
+              }
+            />
+          )
+        const datafeed =
           mode === 'session'
             ? sessionDatafeed
             : mode === 'events'
               ? eventDatafeed
               : demoDatafeed
-        }
-        symbol={mode === 'events' ? eventSymbol : undefined}
-        defaultInterval="5m"
-        theme={dark ? 'dark' : 'light'}
-        layoutStorage={layoutStorage}
-        indicatorTemplateStorage={playgroundIndicatorTemplateStorage}
-      />
-    )
+        const defaultSymbol =
+          mode === 'events'
+            ? index === 0
+              ? eventSymbol
+              : index % 2 === 0
+                ? 'DEMO'
+                : 'ALT'
+            : (['DEMO', 'ACME', 'ALT', 'DEMO'][index] ?? 'DEMO')
+        const symbol =
+          mode === '24x7' && index === 0
+            ? controlledPrimarySymbol
+            : defaultSymbol
+        return (
+          <TradingChart
+            key={key}
+            {...chartProps}
+            datafeed={datafeed}
+            symbol={symbol}
+            onSymbolChange={
+              mode === '24x7' && index === 0
+                ? setControlledPrimarySymbol
+                : undefined
+            }
+            visibleTimeRange={
+              mode === '24x7' && index === 0
+                ? controlledPrimaryVisibleRange
+                : undefined
+            }
+            onVisibleTimeRangeChange={
+              mode === '24x7' && index === 0
+                ? setControlledPrimaryVisibleRange
+                : undefined
+            }
+          />
+        )
+      })}
+    </TradingChartGrid>
+  )
   return (
     <>
-      <label className="demo-data-mode">
-        Demo data
-        <select
-          aria-label="Demo data mode"
-          value={mode}
-          onChange={(event) =>
-            setMode(event.currentTarget.value as typeof mode)
-          }
-        >
-          <option value="24x7">24x7 feed</option>
-          <option value="session">Exchange session</option>
-          <option value="events">Event marks feed</option>
-          <option value="static">Static bars</option>
-        </select>
-      </label>
-      <label className="demo-data-mode">
-        Layout storage
-        <select
-          aria-label="Layout storage mode"
-          value={layoutStorageMode}
-          onChange={(event) =>
-            setLayoutStorageMode(
-              event.currentTarget.value as typeof layoutStorageMode,
-            )
-          }
-        >
-          <option value="browser">Browser localStorage</option>
-          <option value="custom">
-            Custom memory adapter (clears on refresh)
-          </option>
-        </select>
-      </label>
-      {mode === 'events' && (
+      <div className="playground-controls">
         <label className="demo-data-mode">
-          Event symbol
+          Demo data
           <select
-            aria-label="Event symbol"
-            value={eventSymbol}
-            onChange={(event) =>
-              setEventSymbol(event.currentTarget.value as typeof eventSymbol)
-            }
+            aria-label="Demo data mode"
+            value={mode}
+            onChange={(event) => {
+              setMode(event.currentTarget.value as typeof mode)
+              setControlledPrimaryVisibleRange(undefined)
+            }}
           >
-            <option value="DEMO">DEMO</option>
-            <option value="ALT">ALT</option>
+            <option value="24x7">24x7 feed</option>
+            <option value="session">Exchange session</option>
+            <option value="events">Event marks feed</option>
+            <option value="static">Static bars</option>
           </select>
         </label>
-      )}
+        <label className="demo-data-mode">
+          Layout storage
+          <select
+            aria-label="Layout storage mode"
+            value={layoutStorageMode}
+            onChange={(event) =>
+              setLayoutStorageMode(
+                event.currentTarget.value as typeof layoutStorageMode,
+              )
+            }
+          >
+            <option value="browser">Browser localStorage</option>
+            <option value="custom">
+              Custom memory adapter (clears on refresh)
+            </option>
+          </select>
+        </label>
+        {mode === 'events' && (
+          <label className="demo-data-mode">
+            Event symbol
+            <select
+              aria-label="Event symbol"
+              value={eventSymbol}
+              onChange={(event) =>
+                setEventSymbol(event.currentTarget.value as typeof eventSymbol)
+              }
+            >
+              <option value="DEMO">DEMO</option>
+              <option value="ALT">ALT</option>
+            </select>
+          </label>
+        )}
+        <button
+          className="theme-switch"
+          type="button"
+          aria-label="Dark theme"
+          aria-pressed={dark}
+          title={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+          onClick={() => setDark(!dark)}
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" />
+            <path d="M10 2.5a7.5 7.5 0 0 0 0 15Z" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
       <div
         className={scrollTest ? 'playground-scroll-test' : 'playground-chart'}
       >
@@ -252,19 +332,6 @@ function Playground() {
           </section>
         )}
       </div>
-      <button
-        className="theme-switch"
-        type="button"
-        aria-label="Dark theme"
-        aria-pressed={dark}
-        title={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-        onClick={() => setDark(!dark)}
-      >
-        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" />
-          <path d="M10 2.5a7.5 7.5 0 0 0 0 15Z" fill="currentColor" />
-        </svg>
-      </button>
     </>
   )
 }

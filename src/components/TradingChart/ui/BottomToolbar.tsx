@@ -1,6 +1,11 @@
 import type { ReactElement, RefObject } from 'react'
 import { RANGE_TABS, type RangeTabId } from '../intervals.js'
 import { GoToIcon } from '../icons.js'
+import {
+  DEFAULT_REPLAY_SPEED,
+  REPLAY_SPEEDS,
+  type ReplaySpeed,
+} from '../replaySpeed.js'
 import type { PriceScaleControls } from './PriceScaleMenu.js'
 import { ToolbarButton } from './ToolbarButton.js'
 import { SessionMenu } from './SessionMenu.js'
@@ -15,6 +20,8 @@ export interface BottomToolbarProps extends PriceScaleControls {
   rangesDisabled: boolean
   goToRef?: RefObject<HTMLButtonElement | null>
   onOpenGoTo?: () => void
+  showGoToLatest?: boolean
+  onGoToLatest?: () => void
   timezoneRef?: RefObject<HTMLButtonElement | null>
   timezoneLabel?: string
   timezoneDialogOpen?: boolean
@@ -22,6 +29,19 @@ export interface BottomToolbarProps extends PriceScaleControls {
   sessionEnabled?: boolean
   sessionMode?: SessionMode
   onSessionModeChange?: (mode: SessionMode) => void
+  replayEnabled?: boolean
+  replayActive?: boolean
+  replaySelecting?: boolean
+  replayPlaying?: boolean
+  replaySpeed?: ReplaySpeed
+  replayPosition?: number
+  replayTotal?: number
+  onReplayStart?: () => void
+  onReplayCancelSelection?: () => void
+  onReplayPlayPause?: () => void
+  onReplaySpeedChange?: (speed: ReplaySpeed) => void
+  onReplayStep?: () => void
+  onReplayExit?: () => void
   variables?: ThemeVariables
 }
 
@@ -37,6 +57,8 @@ export function BottomToolbar({
   onToggleAuto,
   goToRef,
   onOpenGoTo,
+  showGoToLatest = false,
+  onGoToLatest = () => {},
   timezoneRef,
   timezoneLabel = 'UTC',
   timezoneDialogOpen = false,
@@ -44,6 +66,19 @@ export function BottomToolbar({
   sessionEnabled = false,
   sessionMode = 'regular',
   onSessionModeChange = () => {},
+  replayEnabled = false,
+  replayActive = false,
+  replaySelecting = false,
+  replayPlaying = false,
+  replaySpeed = DEFAULT_REPLAY_SPEED,
+  replayPosition = 0,
+  replayTotal = 0,
+  onReplayStart = () => {},
+  onReplayCancelSelection = () => {},
+  onReplayPlayPause = () => {},
+  onReplaySpeedChange = () => {},
+  onReplayStep = () => {},
+  onReplayExit = () => {},
   variables,
 }: BottomToolbarProps): ReactElement {
   return (
@@ -67,6 +102,78 @@ export function BottomToolbar({
           icon={<GoToIcon />}
           onClick={onOpenGoTo}
         />
+        {showGoToLatest && (
+          <ToolbarButton label="Go to latest bar" onClick={onGoToLatest}>
+            Latest
+          </ToolbarButton>
+        )}
+        <span className="tc-separator" aria-hidden="true" />
+        {!replayActive && !replaySelecting && (
+          <ToolbarButton
+            label="Bar Replay"
+            disabled={!replayEnabled}
+            onClick={onReplayStart}
+          >
+            Replay
+          </ToolbarButton>
+        )}
+        {replaySelecting && (
+          <>
+            <span className="tc-toolbar__replay-status" aria-live="polite">
+              Click a bar to start replay
+            </span>
+            <ToolbarButton
+              label="Cancel replay selection"
+              onClick={onReplayCancelSelection}
+            >
+              Cancel
+            </ToolbarButton>
+          </>
+        )}
+        {replayActive && (
+          <>
+            <span
+              className="tc-toolbar__replay-status"
+              aria-label="Replay position"
+              aria-live="polite"
+            >
+              {replayPosition + 1}/{replayTotal}
+            </span>
+            <select
+              className="tc-replay-speed"
+              aria-label="Replay speed"
+              value={String(replaySpeed)}
+              onChange={(event) => {
+                const speed = Number(event.currentTarget.value)
+                if (REPLAY_SPEEDS.includes(speed as ReplaySpeed))
+                  onReplaySpeedChange(speed as ReplaySpeed)
+              }}
+            >
+              {REPLAY_SPEEDS.map((speed) => (
+                <option key={speed} value={speed}>
+                  {speed}×
+                </option>
+              ))}
+            </select>
+            <ToolbarButton
+              label={replayPlaying ? 'Pause replay' : 'Play replay'}
+              disabled={!replayPlaying && replayPosition >= replayTotal - 1}
+              onClick={onReplayPlayPause}
+            >
+              {replayPlaying ? 'Pause' : 'Play'}
+            </ToolbarButton>
+            <ToolbarButton
+              label="Step one bar"
+              disabled={replayPlaying || replayPosition >= replayTotal - 1}
+              onClick={onReplayStep}
+            >
+              Step
+            </ToolbarButton>
+            <ToolbarButton label="Exit replay" onClick={onReplayExit}>
+              Exit
+            </ToolbarButton>
+          </>
+        )}
       </div>
       <div className="tc-toolbar__group tc-toolbar__group--end">
         <ToolbarButton

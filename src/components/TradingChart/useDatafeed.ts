@@ -10,6 +10,7 @@ import { aggregateMinutes, bucketStart, isValidMinute } from './aggregation.js'
 import type {
   Datafeed,
   DatafeedConfiguration,
+  DatafeedStreamStatus,
   HistoryResult,
   SymbolInfo,
 } from './datafeed.js'
@@ -27,6 +28,16 @@ interface Snapshot {
   configuration: DatafeedConfiguration | null
   info: SymbolInfo | null
   loading: boolean
+  connectionError: string | null
+  streamStatus: DatafeedStreamStatus | null
+  historyError: string | null
+  historyEmpty: boolean
+}
+
+interface ComparisonSnapshot extends Snapshot {
+  retryStream: () => void
+  retryConnection: () => void
+  retryHistory: () => void
 }
 
 /** Resolved feed metadata prepared before an atomic layout source switch. */
@@ -42,10 +53,14 @@ const empty: Snapshot = {
   configuration: null,
   info: null,
   loading: false,
+  connectionError: null,
+  streamStatus: null,
+  historyError: null,
+  historyEmpty: false,
 }
 
 function createComparisonSnapshotStore() {
-  let snapshots: ReadonlyMap<string, Snapshot> = new Map()
+  let snapshots: ReadonlyMap<string, ComparisonSnapshot> = new Map()
   const listeners = new Set<() => void>()
   const notify = () => listeners.forEach((listener) => listener())
 
@@ -55,7 +70,7 @@ function createComparisonSnapshotStore() {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    set(symbol: string, snapshot: Snapshot) {
+    set(symbol: string, snapshot: ComparisonSnapshot) {
       const next = new Map(snapshots)
       next.set(symbol, snapshot)
       snapshots = next
@@ -77,12 +92,9 @@ function createComparisonSnapshotStore() {
 }
 
 function validPage(page: HistoryResult, to: number) {
-  if (
-    !Array.isArray(page.bars) ||
-    !page.bars.length ||
-    typeof page.noData !== 'boolean'
-  )
+  if (!Array.isArray(page.bars) || typeof page.noData !== 'boolean')
     return false
+  if (page.bars.length === 0) return page.noData
   let previous = -Infinity
   for (const bar of page.bars) {
     if (!isValidMinute(bar) || bar.time <= previous || bar.time >= to)
@@ -118,15 +130,21 @@ function start(
   publish: (value: Snapshot) => void,
   initialSessionMode: SessionMode,
   prepared: PreparedFeedSymbol | null,
+  visibleBars = DEFAULT_VISIBLE_BARS,
 ) {
   let active = true
   let subscribed = false
-  const id = `chart-${++nextId}`
+  let id = `chart-${++nextId}`
+  let subscriptionGeneration = 0
   let configuration: DatafeedConfiguration | null =
     prepared?.configuration ?? null
   let info: SymbolInfo | null = prepared?.info ?? null
   let loading = true
   let stopped = false
+  let connectionError: string | null = null
+  let streamStatus: DatafeedStreamStatus | null = null
+  let historyError: string | null = null
+  let historyEmpty = false
   let target: number | null = null
   let to = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -135,16 +153,24 @@ function start(
   // Retain source minutes so a session-mode switch can rebuild buckets locally.
   let sourceMinutes: Bar[] = []
   let sessionMode = initialSessionMode
-  let sessionSchedule: ReturnType<typeof parseSession> = info
-    ? parseSession(info.session)
-    : null
+  let regularSchedule: ReturnType<typeof parseSession> = null
+  let extendedSchedule: ReturnType<typeof parseSession> = null
   // Keep the latest source minute outside the completed summary for revisions.
   let closed: Bar[] = []
   let latest: Bar | undefined
   let bars: Bar[] = []
 
   function emit() {
-    publish({ configuration, info, bars, loading })
+    publish({
+      configuration,
+      info,
+      bars,
+      loading,
+      connectionError,
+      streamStatus,
+      historyError,
+      historyEmpty,
+    })
   }
 
   function updateBars() {
@@ -156,10 +182,9 @@ function start(
   }
 
   function includeMinute(bar: Bar) {
-    return (
-      sessionMode === 'extended' ||
-      isSessionMinute(bar.time, info?.timezone ?? '', sessionSchedule)
-    )
+    const schedule =
+      sessionMode === 'regular' ? regularSchedule : extendedSchedule
+    return isSessionMinute(bar.time, info?.timezone ?? '', schedule)
   }
 
   function rebuildClosed() {
@@ -173,6 +198,7 @@ function start(
   function push(bar: Bar) {
     if (!active || !isValidMinute(bar) || (latest && bar.time < latest.time))
       return
+    historyEmpty = false
     if (!initial && latest && latest.time < bar.time && includeMinute(latest))
       closed = join(closed, aggregateMinutes([latest], interval), interval)
     latest = { ...bar }
@@ -208,16 +234,57 @@ function start(
     rebuildClosed()
   }
 
+  function subscribeStream() {
+    if (!info) return
+    const generation = ++subscriptionGeneration
+    const subscriberId = id
+    let statusReported = false
+    const onStatus = (status: DatafeedStreamStatus) => {
+      statusReported = true
+      if (!active || generation !== subscriptionGeneration) return
+      streamStatus = status
+      emit()
+    }
+    const onBar = (bar: Bar) => {
+      if (active && generation === subscriptionGeneration) push(bar)
+    }
+    try {
+      feed.subscribeBars(info, onBar, subscriberId, onStatus)
+      subscribed = true
+      if (!statusReported) streamStatus = 'connected'
+    } catch {
+      subscribed = false
+      streamStatus = 'disconnected'
+    }
+    emit()
+  }
+
+  function retryStream() {
+    if (!active || !info || streamStatus !== 'disconnected') return
+    // Invalidate callbacks before stopping the old stream so late events are ignored.
+    subscriptionGeneration += 1
+    if (subscribed) {
+      try {
+        feed.unsubscribeBars(id)
+      } catch {
+        streamStatus = 'disconnected'
+        emit()
+        return
+      }
+      subscribed = false
+    }
+    id = `chart-${++nextId}`
+    streamStatus = null
+    emit()
+    subscribeStream()
+  }
+
   function goal() {
-    const missing = Math.max(0, DEFAULT_VISIBLE_BARS - bars.length)
-    const first = bars[Math.max(0, bars.length - DEFAULT_VISIBLE_BARS)]?.time
+    const missing = Math.max(0, visibleBars - bars.length)
+    const first = bars[Math.max(0, bars.length - visibleBars)]?.time
     const start =
       first === undefined
-        ? addIntervals(
-            bucketStart(to - 1, interval),
-            interval,
-            1 - DEFAULT_VISIBLE_BARS,
-          )
+        ? addIntervals(bucketStart(to - 1, interval), interval, 1 - visibleBars)
         : addIntervals(first, interval, -missing)
     return target === null
       ? start
@@ -229,11 +296,7 @@ function start(
     const from = Math.max(
       to - PAGE_MINUTES * MINUTE,
       manual
-        ? addIntervals(
-            bucketStart(to - 1, interval),
-            interval,
-            1 - DEFAULT_VISIBLE_BARS,
-          )
+        ? addIntervals(bucketStart(to - 1, interval), interval, 1 - visibleBars)
         : goal(),
     )
     if (from >= to) {
@@ -255,15 +318,29 @@ function start(
       })
       if (!active) return
       if (validPage(page, to)) {
-        to = page.bars[0]!.time
-        stopped = page.noData
-        prepend(page.bars)
-      } else stopped = true
+        historyError = null
+        if (page.bars.length === 0) {
+          stopped = true
+          historyEmpty = bars.length === 0
+        } else {
+          to = page.bars[0]!.time
+          stopped = page.noData
+          historyEmpty = false
+          prepend(page.bars)
+        }
+      } else {
+        stopped = true
+        historyError = 'Could not load chart history.'
+        historyEmpty = false
+      }
     } catch {
       if (!active) return
       stopped = true
+      historyError = 'Could not load chart history.'
+      historyEmpty = false
     }
     if (initial || (stopped && pending.size)) prepend([])
+    if (bars.length > 0) historyEmpty = false
     loading = !stopped && to > goal()
     emit()
     // Yield between pages even when the provider resolves synchronously.
@@ -287,18 +364,22 @@ function start(
         throw new Error('Unsupported base interval')
       configuration = config
       info = resolved
-      sessionSchedule = parseSession(resolved.session)
+      regularSchedule = parseSession(resolved.session)
+      extendedSchedule =
+        resolved.extendedSession !== undefined
+          ? parseSession(resolved.extendedSession)
+          : null
     } catch {
-      if (active) publish(empty)
+      if (active) {
+        loading = false
+        connectionError = 'Could not connect to chart data.'
+        emit()
+      }
       return
     }
+    connectionError = null
     emit()
-    try {
-      feed.subscribeBars(info, push, id)
-      subscribed = true
-    } catch {
-      // A disconnected stream does not prevent browsing history.
-    }
+    subscribeStream()
     to = (Math.floor(Date.now() / MINUTE) + 1) * MINUTE
     void readPage()
   }
@@ -317,6 +398,20 @@ function start(
     loadMore() {
       if (!loading) void readPage(true)
     },
+    retryHistory() {
+      if (!active || !info || loading || !historyError) return
+      stopped = false
+      historyError = null
+      void readPage()
+    },
+    retryStream,
+    retryConnection() {
+      if (!active || loading || !connectionError) return
+      connectionError = null
+      loading = true
+      emit()
+      void connect()
+    },
     dispose() {
       active = false
       clearTimeout(timer)
@@ -332,7 +427,13 @@ export function useDatafeed(
   from: number | null,
   sessionMode: SessionMode = 'regular',
   preparedSymbol: PreparedFeedSymbol | null = null,
-): Snapshot & { loadMore: () => void } {
+  defaultVisibleBars = DEFAULT_VISIBLE_BARS,
+): Snapshot & {
+  loadMore: () => void
+  retryHistory: () => void
+  retryConnection: () => void
+  retryStream: () => void
+} {
   const prepared =
     preparedSymbol &&
     preparedSymbol.feed === feed &&
@@ -340,8 +441,8 @@ export function useDatafeed(
       ? preparedSymbol
       : null
   const key = useMemo(
-    () => ({ feed, symbol, interval, prepared }),
-    [feed, symbol, interval, prepared],
+    () => ({ feed, symbol, interval, prepared, defaultVisibleBars }),
+    [feed, symbol, interval, prepared, defaultVisibleBars],
   )
   const session = useRef<ReturnType<typeof start> | null>(null)
   const initialSessionMode = useRef(sessionMode)
@@ -359,6 +460,7 @@ export function useDatafeed(
       (value) => setSnapshot({ key, value }),
       initialSessionMode.current,
       key.prepared,
+      key.defaultVisibleBars,
     )
     session.current = current
     return () => {
@@ -373,9 +475,15 @@ export function useDatafeed(
     session.current?.cover(from)
   }, [key, from])
   const loadMore = useCallback(() => session.current?.loadMore(), [])
+  const retryHistory = useCallback(() => session.current?.retryHistory(), [])
+  const retryConnection = useCallback(
+    () => session.current?.retryConnection(),
+    [],
+  )
+  const retryStream = useCallback(() => session.current?.retryStream(), [])
   const value =
     snapshot?.key === key ? snapshot.value : { ...empty, loading: !!feed }
-  return { ...value, loadMore }
+  return { ...value, loadMore, retryHistory, retryConnection, retryStream }
 }
 
 /** Maintain independent history and live sessions for compared symbols. */
@@ -386,7 +494,7 @@ export function useComparisonDatafeeds(
   from: number | null,
   sessionMode: SessionMode = 'regular',
   resetKey = '',
-): ReadonlyMap<string, Snapshot> {
+): ReadonlyMap<string, ComparisonSnapshot> {
   const uniqueSymbols = useMemo(
     () => [...new Set(symbols.filter(Boolean))],
     [symbols],
@@ -421,17 +529,31 @@ export function useComparisonDatafeeds(
 
     for (const symbol of wanted) {
       if (current.has(symbol)) continue
-      current.set(
+      const session = start(
+        feed,
         symbol,
-        start(
-          feed,
-          symbol,
-          interval,
-          (snapshot) => store.set(symbol, snapshot),
-          sessionMode,
-          null,
-        ),
+        interval,
+        (snapshot) => {
+          const activeSession = current.get(symbol)
+          if (!activeSession) return
+          store.set(symbol, {
+            ...snapshot,
+            retryStream: activeSession.retryStream,
+            retryConnection: activeSession.retryConnection,
+            retryHistory: activeSession.retryHistory,
+          })
+        },
+        sessionMode,
+        null,
       )
+      current.set(symbol, session)
+      store.set(symbol, {
+        ...empty,
+        loading: true,
+        retryStream: session.retryStream,
+        retryConnection: session.retryConnection,
+        retryHistory: session.retryHistory,
+      })
     }
     for (const session of current.values()) {
       session.setSessionMode(sessionMode)
@@ -440,11 +562,17 @@ export function useComparisonDatafeeds(
   }, [feed, from, interval, resetKey, sessionMode, store, uniqueSymbols])
 
   return useMemo(() => {
-    const result = new Map<string, Snapshot>()
+    const result = new Map<string, ComparisonSnapshot>()
     for (const symbol of uniqueSymbols)
       result.set(
         symbol,
-        snapshots.get(symbol) ?? { ...empty, loading: Boolean(feed) },
+        snapshots.get(symbol) ?? {
+          ...empty,
+          loading: Boolean(feed),
+          retryStream: () => {},
+          retryConnection: () => {},
+          retryHistory: () => {},
+        },
       )
     return result
   }, [feed, snapshots, uniqueSymbols])

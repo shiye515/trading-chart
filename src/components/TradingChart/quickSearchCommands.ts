@@ -30,6 +30,7 @@ export type QuickSearchAction =
         | 'resetChart'
         | 'toggleFullscreen'
         | 'removeAllDrawings'
+        | 'exportChartData'
         | 'downloadSnapshot'
         | 'copySnapshot'
     }
@@ -49,6 +50,7 @@ export interface QuickSearchAvailability {
   fullscreen: boolean
   snapshot: boolean
   clipboardImage: boolean
+  hasChartData?: boolean
 }
 
 export interface QuickSearchGroup {
@@ -63,6 +65,7 @@ export function createQuickSearchCommands({
   fullscreen,
   snapshot,
   clipboardImage,
+  hasChartData = true,
 }: QuickSearchAvailability): QuickSearchCommand[] {
   return [
     {
@@ -79,6 +82,14 @@ export function createQuickSearchCommands({
       label: 'Trend line',
       aliases: ['line'],
       action: { type: 'drawing', tool: 'trendLine' },
+      available: true,
+    },
+    {
+      id: 'drawing.fixedRangeVolumeProfile',
+      category: 'Drawings',
+      label: 'Fixed Range Volume Profile',
+      aliases: ['fixed volume profile', 'volume at price range'],
+      action: { type: 'drawing', tool: 'fixedRangeVolumeProfile' },
       available: true,
     },
     {
@@ -111,6 +122,46 @@ export function createQuickSearchCommands({
       label: 'Fibonacci retracement',
       aliases: ['fib', 'fibonacci'],
       action: { type: 'drawing', tool: 'fibonacciRetracement' },
+      available: true,
+    },
+    {
+      id: 'drawing.fibonacciFan',
+      category: 'Drawings',
+      label: 'Fibonacci Fan',
+      aliases: ['fib fan', 'fan'],
+      action: { type: 'drawing', tool: 'fibonacciFan' },
+      available: true,
+    },
+    {
+      id: 'drawing.fibonacciTimeZones',
+      category: 'Drawings',
+      label: 'Fibonacci Time Zones',
+      aliases: ['fib time zones', 'time zones'],
+      action: { type: 'drawing', tool: 'fibonacciTimeZones' },
+      available: true,
+    },
+    {
+      id: 'drawing.doubleTopBottomPattern',
+      category: 'Drawings',
+      label: 'Double Top/Bottom pattern',
+      aliases: ['double top', 'double bottom'],
+      action: { type: 'drawing', tool: 'doubleTopBottomPattern' },
+      available: true,
+    },
+    {
+      id: 'drawing.elliottImpulseWave',
+      category: 'Drawings',
+      label: 'Elliott Impulse Wave',
+      aliases: ['elliott wave', 'impulse wave'],
+      action: { type: 'drawing', tool: 'elliottImpulseWave' },
+      available: true,
+    },
+    {
+      id: 'drawing.elliottCorrectionWave',
+      category: 'Drawings',
+      label: 'Elliott Correction Wave',
+      aliases: ['elliott correction', 'correction wave'],
+      action: { type: 'drawing', tool: 'elliottCorrectionWave' },
       available: true,
     },
     {
@@ -224,6 +275,14 @@ export function createQuickSearchCommands({
       aliases: ['clear drawings', 'delete drawings'],
       action: { type: 'function', command: 'removeAllDrawings' },
       available: hasDrawings,
+    },
+    {
+      id: 'function.exportChartData',
+      category: 'Functions',
+      label: 'Export chart data',
+      aliases: ['csv', 'download data', 'OHLCV export'],
+      action: { type: 'function', command: 'exportChartData' },
+      available: hasChartData,
     },
     {
       id: 'function.downloadSnapshot',

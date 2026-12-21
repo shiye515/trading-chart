@@ -25,6 +25,17 @@ export interface NormalizedComparisonSeries {
   points: readonly ComparisonPoint[]
 }
 
+/** Keep only comparison bars at or before the primary replay cursor time. */
+export function comparisonSeriesThroughTime(
+  series: readonly ComparisonSeries[],
+  throughTime: number,
+): readonly ComparisonSeries[] {
+  return series.map((item) => ({
+    ...item,
+    bars: item.bars.filter((bar) => bar.time <= throughTime),
+  }))
+}
+
 /** Align comparison bars to exact primary UTC buckets and rebase their closes. */
 export function normalizeComparisonSeries(
   primaryBars: readonly Bar[],

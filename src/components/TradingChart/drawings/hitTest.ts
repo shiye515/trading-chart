@@ -1,6 +1,6 @@
 import type { Bar, ViewportState } from '../model.js'
 import type { ChartGeometry } from '../renderer.js'
-import type { PriceScale } from '../scale.js'
+import { barCentreX, type PriceScale } from '../scale.js'
 import { drawingAnchorToPoint } from './coordinates.js'
 import {
   calculateFibonacciLevelPrice,
@@ -11,6 +11,23 @@ import {
   textAnnotationContains,
 } from './textAnnotation.js'
 import { isIconMarkerType, type DrawingObject } from './types.js'
+import { calculatePositionMetrics } from './positionMetrics.js'
+import {
+  calculateFibonacciExtensionPrice,
+  FIBONACCI_EXTENSION_RATIOS,
+} from './fibonacciExtension.js'
+import { fibonacciFanPathsFor } from './fibonacciFan.js'
+import { fibonacciTimeZoneIndices } from './fibonacciTimeZones.js'
+import {
+  parallelChannelContains,
+  parallelChannelGeometry,
+} from './parallelChannel.js'
+import { pitchforkGeometry } from './pitchfork.js'
+import { extendedLineSegment } from './extendedLine.js'
+import { calculateAnchoredVwap } from './anchoredVwap.js'
+import { doubleTopBottomGeometry } from './doubleTopBottom.js'
+import { elliottCorrectionWaveGeometry } from './elliottCorrectionWave.js'
+import { elliottImpulseWaveGeometry } from './elliottImpulseWave.js'
 
 const ICON_MARKER_HIT_RADIUS = 12
 
@@ -51,7 +68,9 @@ export function hitTestDrawing(
       const handle =
         object.type === 'horizontalLine'
           ? { x: geometry.plotX + geometry.plotWidth / 2, y: point.y }
-          : point
+          : object.type === 'verticalLine'
+            ? { x: point.x, y: geometry.plotHeight / 2 }
+            : point
       if (distance(x, y, handle.x, handle.y) <= tolerance)
         return { objectId: object.id, anchorIndex }
     }
@@ -83,7 +102,11 @@ export function hitTestDrawing(
         return { objectId: object.id, anchorIndex: null }
       continue
     }
-    if (object.type === 'priceRange') {
+    if (
+      object.type === 'priceRange' ||
+      object.type === 'datePriceRange' ||
+      object.type === 'fixedRangeVolumeProfile'
+    ) {
       const first = points[0]!
       const second = points[1]!
       if (
@@ -95,10 +118,134 @@ export function hitTestDrawing(
         return { objectId: object.id, anchorIndex: null }
       continue
     }
+    if (object.type === 'anchoredVwap') {
+      const anchor = object.anchors[0]
+      if (!anchor) continue
+      const curve = calculateAnchoredVwap(bars, anchor.time)
+        .map((item) =>
+          drawingAnchorToPoint(
+            { time: item.time, price: item.value },
+            bars,
+            viewport,
+            geometry,
+            scale,
+          ),
+        )
+        .filter((point): point is Point => point !== null)
+      const candidate =
+        curve.length === 1
+          ? distance(x, y, curve[0]!.x, curve[0]!.y)
+          : Math.min(
+              ...curve
+                .slice(1)
+                .map((point, segmentIndex) =>
+                  segmentDistance(x, y, curve[segmentIndex]!, point),
+                ),
+            )
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'ellipse') {
+      if (ellipseContains(x, y, points[0]!, points[1]!, tolerance))
+        return { objectId: object.id, anchorIndex: null }
+      continue
+    }
+    if (object.type === 'parallelChannel') {
+      const channel = parallelChannelGeometry(points)
+      if (!channel) continue
+      const inBand = parallelChannelContains(x, y, channel.band)
+      const onLine = [channel.baseline, channel.outer, channel.center].some(
+        ([first, second]) => segmentDistance(x, y, first, second) <= tolerance,
+      )
+      if (inBand || onLine) return { objectId: object.id, anchorIndex: null }
+      continue
+    }
+    if (object.type === 'fibonacciTimeZones') {
+      const zones = fibonacciTimeZoneIndices(object.anchors, bars)
+      const hit = zones.some((zone) => {
+        const zoneX =
+          geometry.plotX +
+          barCentreX(zone.index, bars.length - 1, viewport, geometry.plotWidth)
+        return Number.isFinite(zoneX) && Math.abs(x - zoneX) <= tolerance
+      })
+      if (hit) return { objectId: object.id, anchorIndex: null }
+      continue
+    }
+    if (object.type === 'fibonacciExtension') {
+      const paths = fibonacciExtensionPathsFor(
+        object,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      const candidate = Math.min(
+        ...paths.map(([a, b]) => segmentDistance(x, y, a, b)),
+      )
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'fibonacciFan') {
+      const paths = fibonacciFanPathsFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      const candidate = Math.min(
+        ...paths.map(({ segment }) =>
+          segmentDistance(x, y, segment[0], segment[1]),
+        ),
+      )
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'longPosition' || object.type === 'shortPosition') {
+      const entry = object.anchors[0]
+      const stop = object.anchors[1]
+      if (!entry || !stop) continue
+      const metrics = calculatePositionMetrics(
+        object.type === 'longPosition' ? 'long' : 'short',
+        entry.price,
+        stop.price,
+        scale.mode,
+      )
+      if (!metrics) continue
+      const targetPoint = drawingAnchorToPoint(
+        { time: stop.time, price: metrics.targetPrice },
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (!targetPoint) continue
+      const left = Math.min(points[0]!.x, points[1]!.x)
+      const right = Math.max(points[0]!.x, points[1]!.x)
+      const top = Math.min(points[0]!.y, points[1]!.y, targetPoint.y)
+      const bottom = Math.max(points[0]!.y, points[1]!.y, targetPoint.y)
+      if (
+        x >= left - tolerance &&
+        x <= right + tolerance &&
+        y >= top - tolerance &&
+        y <= bottom + tolerance
+      )
+        return { objectId: object.id, anchorIndex: null }
+      continue
+    }
     const paths =
       object.type === 'fibonacciRetracement'
         ? fibonacciPathsFor(object, bars, viewport, geometry, scale)
-        : pathsFor(object.type, points, geometry)
+        : pathsFor(object.type, object.anchors, points, geometry)
     const candidate = Math.min(
       ...paths.map(([a, b]) => segmentDistance(x, y, a, b)),
     )
@@ -165,11 +312,67 @@ function fibonacciPathsFor(
   return paths
 }
 
+function fibonacciExtensionPathsFor(
+  object: DrawingObject,
+  bars: readonly Bar[],
+  viewport: ViewportState,
+  geometry: ChartGeometry,
+  scale: PriceScale,
+): [Point, Point][] {
+  const impulseStart = object.anchors[0]
+  const impulseEnd = object.anchors[1]
+  const pullback = object.anchors[2]
+  if (!impulseStart || !impulseEnd || !pullback) return []
+  const right = geometry.plotX + geometry.plotWidth
+  const paths: [Point, Point][] = []
+  for (const ratio of FIBONACCI_EXTENSION_RATIOS) {
+    const price = calculateFibonacciExtensionPrice(
+      impulseStart.price,
+      impulseEnd.price,
+      pullback.price,
+      ratio,
+      scale.mode,
+    )
+    if (price === null) continue
+    const point = drawingAnchorToPoint(
+      { time: pullback.time, price },
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )
+    if (!point) continue
+    paths.push([point, { x: right, y: point.y }])
+  }
+  return paths
+}
+
 function distance(x: number, y: number, px: number, py: number): number {
   return Math.hypot(x - px, y - py)
 }
+
+function ellipseContains(
+  x: number,
+  y: number,
+  first: Point,
+  second: Point,
+  tolerance: number,
+): boolean {
+  const radiusX = Math.abs(second.x - first.x) / 2
+  const radiusY = Math.abs(second.y - first.y) / 2
+  if (!(radiusX > 0 && radiusY > 0)) return false
+  const normalizedRadius = Math.hypot(
+    (x - (first.x + second.x) / 2) / radiusX,
+    (y - (first.y + second.y) / 2) / radiusY,
+  )
+  const normalizedTolerance =
+    tolerance / Math.max(1, Math.min(radiusX, radiusY))
+  return normalizedRadius <= 1 + normalizedTolerance
+}
+
 function pathsFor(
   type: DrawingObject['type'],
+  anchors: DrawingObject['anchors'],
   points: readonly Point[],
   geometry: ChartGeometry,
 ): [Point, Point][] {
@@ -182,6 +385,72 @@ function pathsFor(
         { x: geometry.plotX + geometry.plotWidth, y: a.y },
       ],
     ]
+  if (type === 'horizontalRay')
+    return [[a, { x: geometry.plotX + geometry.plotWidth, y: a.y }]]
+  if (type === 'verticalLine')
+    return [
+      [
+        { x: a.x, y: 0 },
+        { x: a.x, y: geometry.plotHeight },
+      ],
+    ]
+  if (type === 'trianglePattern' && points.length === 3)
+    return [
+      [points[0]!, points[1]!],
+      [points[1]!, points[2]!],
+      [points[2]!, points[0]!],
+    ]
+  if (type === 'doubleTopBottomPattern') {
+    const pattern = doubleTopBottomGeometry(
+      anchors,
+      points,
+      geometry.plotX + geometry.plotWidth,
+    )
+    return [
+      ...pattern.outline.map(([start, end]): [Point, Point] => [start, end]),
+      ...(pattern.neckline
+        ? [[pattern.neckline[0], pattern.neckline[1]] as [Point, Point]]
+        : []),
+    ]
+  }
+  if (type === 'elliottImpulseWave')
+    return elliottImpulseWaveGeometry(points).segments.map(
+      ([start, end]): [Point, Point] => [start, end],
+    )
+  if (type === 'elliottCorrectionWave')
+    return elliottCorrectionWaveGeometry(points).segments.map(
+      ([start, end]): [Point, Point] => [start, end],
+    )
+  if (type === 'pitchfork') {
+    const fork = pitchforkGeometry(points, geometry)
+    return fork
+      ? [fork.median, fork.upper, fork.lower].filter(
+          (segment): segment is [Point, Point] => segment !== null,
+        )
+      : []
+  }
+  if (type === 'headAndShouldersPattern') {
+    const paths: [Point, Point][] = []
+    for (let index = 1; index < points.length; index++)
+      paths.push([points[index - 1]!, points[index]!])
+    if (points.length >= 4) paths.push([points[1]!, points[3]!])
+    return paths
+  }
+  if (type === 'crossLine')
+    return [
+      [
+        { x: geometry.plotX, y: a.y },
+        { x: geometry.plotX + geometry.plotWidth, y: a.y },
+      ],
+      [
+        { x: a.x, y: 0 },
+        { x: a.x, y: geometry.plotHeight },
+      ],
+    ]
+  if (type === 'extendedLine') {
+    const segment = extendedLineSegment(a, b, geometry)
+    return segment ? [segment] : []
+  }
   if (type === 'ray') {
     const right = geometry.plotX + geometry.plotWidth
     const delta = b.x - a.x

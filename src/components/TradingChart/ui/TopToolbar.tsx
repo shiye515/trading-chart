@@ -47,6 +47,7 @@ export type ChartDialogId =
   | 'timezone'
   | 'saveLayout'
   | 'chartLayouts'
+  | 'priceAlerts'
   | 'quickSearch'
   | null
 

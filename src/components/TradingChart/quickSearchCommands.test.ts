@@ -12,6 +12,7 @@ const everythingAvailable: QuickSearchAvailability = {
   fullscreen: true,
   snapshot: true,
   clipboardImage: true,
+  hasChartData: true,
 }
 
 describe('Quick Search command catalog', () => {
@@ -24,6 +25,9 @@ describe('Quick Search command catalog', () => {
       'Functions',
     ])
     expect(groups[0]?.commands.map(({ label }) => label)).toContain('Ray')
+    expect(groups[0]?.commands.map(({ label }) => label)).toContain(
+      'Fixed Range Volume Profile',
+    )
     expect(groups[1]?.commands.map(({ label }) => label)).toContain(
       'Appearance',
     )
@@ -49,20 +53,56 @@ describe('Quick Search command catalog', () => {
     ).toEqual(['Appearance'])
   })
 
-  it('offers Fibonacci retracement through the fib aliases', () => {
+  it('offers Fibonacci drawing tools through fib search', () => {
     const commands = createQuickSearchCommands(everythingAvailable)
-    expect(filterQuickSearchCommands(commands, 'fib')).toMatchObject([
-      {
-        id: 'drawing.fibonacciRetracement',
-        category: 'Drawings',
-        label: 'Fibonacci retracement',
-        action: { type: 'drawing', tool: 'fibonacciRetracement' },
-        available: true,
-      },
+    expect(
+      filterQuickSearchCommands(commands, 'fib').map(({ id }) => id),
+    ).toEqual([
+      'drawing.fibonacciRetracement',
+      'drawing.fibonacciFan',
+      'drawing.fibonacciTimeZones',
     ])
     expect(
       filterQuickSearchCommands(commands, 'fibonacci').map(({ id }) => id),
-    ).toEqual(['drawing.fibonacciRetracement'])
+    ).toEqual([
+      'drawing.fibonacciRetracement',
+      'drawing.fibonacciFan',
+      'drawing.fibonacciTimeZones',
+    ])
+  })
+
+  it('offers the Double Top/Bottom pattern by either pattern name', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'double top').map(({ id }) => id),
+    ).toEqual(['drawing.doubleTopBottomPattern'])
+    expect(
+      filterQuickSearchCommands(commands, 'double bottom').map(({ id }) => id),
+    ).toEqual(['drawing.doubleTopBottomPattern'])
+  })
+
+  it('offers Elliott Impulse Wave by its pattern aliases', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'elliott wave').map(({ id }) => id),
+    ).toEqual(['drawing.elliottImpulseWave'])
+    expect(
+      filterQuickSearchCommands(commands, 'impulse wave').map(({ id }) => id),
+    ).toEqual(['drawing.elliottImpulseWave'])
+  })
+
+  it('offers Elliott Correction Wave by its pattern aliases', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'elliott correction').map(
+        ({ id }) => id,
+      ),
+    ).toEqual(['drawing.elliottCorrectionWave'])
+    expect(
+      filterQuickSearchCommands(commands, 'correction wave').map(
+        ({ id }) => id,
+      ),
+    ).toEqual(['drawing.elliottCorrectionWave'])
   })
 
   it('omits commands whose backing feature is unavailable', () => {
@@ -72,6 +112,7 @@ describe('Quick Search command catalog', () => {
       fullscreen: false,
       snapshot: false,
       clipboardImage: false,
+      hasChartData: false,
     })
     const labels = filterQuickSearchCommands(commands, '').map(
       ({ label }) => label,
@@ -82,7 +123,15 @@ describe('Quick Search command catalog', () => {
     expect(labels).not.toContain('Toggle full screen')
     expect(labels).not.toContain('Download chart image')
     expect(labels).not.toContain('Copy chart image')
+    expect(labels).not.toContain('Export chart data')
     expect(labels).toContain('Ray')
+  })
+
+  it('offers CSV export when chart data is available', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'csv').map(({ id }) => id),
+    ).toEqual(['function.exportChartData'])
   })
 
   it('returns no symbol matches and does not consult a Datafeed', () => {

@@ -28,7 +28,15 @@ describe('DrawingToolMenu', () => {
     await screen.findByRole('menu', { name: 'Line drawing tools' })
     expect(
       screen.getAllByRole('menuitemradio').map((item) => item.textContent),
-    ).toEqual(['Trend line', 'Horizontal line', 'Ray'])
+    ).toEqual([
+      'Trend line',
+      'Horizontal line',
+      'Horizontal Ray',
+      'Vertical line',
+      'Cross line',
+      'Extended line',
+      'Ray',
+    ])
     fireEvent.click(
       screen.getByRole('menuitemradio', { name: 'Horizontal line' }),
     )
@@ -36,6 +44,26 @@ describe('DrawingToolMenu', () => {
       'horizontalLine' satisfies DrawingTool,
     )
     expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(trigger)
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Horizontal Ray' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('horizontalRay')
+    fireEvent.click(trigger)
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Vertical line' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('verticalLine')
+    fireEvent.click(trigger)
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Cross line' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('crossLine')
+    fireEvent.click(trigger)
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Extended line' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('extendedLine')
   })
 
   it('shows the active line mode and offers the rectangle shape', async () => {
@@ -67,6 +95,48 @@ describe('DrawingToolMenu', () => {
     expect(
       await screen.findByRole('menuitemradio', { name: 'Rectangle' }),
     ).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('menuitemradio').map((item) => item.textContent),
+    ).toEqual([
+      'Rectangle',
+      'Ellipse',
+      'Parallel Channel',
+      "Andrews' Pitchfork",
+    ])
+    fireEvent.click(
+      screen.getByRole('menuitemradio', { name: 'Parallel Channel' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('parallelChannel')
+    rerender(
+      <DrawingToolMenu
+        group="shapes"
+        tool="parallelChannel"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: 'Geometric shapes' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it("selects Andrews' Pitchfork from Geometric shapes", async () => {
+    const onSelect = vi.fn()
+    render(
+      <DrawingToolMenu
+        group="shapes"
+        tool="cursor"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: "Andrews' Pitchfork",
+      }),
+    )
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('pitchfork')
   })
 
   it('opens from the keyboard using the shared menu behavior', async () => {
@@ -83,7 +153,53 @@ describe('DrawingToolMenu', () => {
     expect(
       await screen.findByRole('menu', { name: 'Line drawing tools' }),
     ).toBeInTheDocument()
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(3)
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(7)
+  })
+
+  it('offers pattern drawings in the Patterns group', async () => {
+    const onSelect = vi.fn()
+    render(
+      <DrawingToolMenu
+        group="patterns"
+        tool="cursor"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    await screen.findByRole('menu', { name: 'Pattern drawing tools' })
+    fireEvent.click(
+      screen.getByRole('menuitemradio', { name: 'Triangle pattern' }),
+    )
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('trianglePattern')
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Head and Shoulders',
+      }),
+    )
+    expect(onSelect).toHaveBeenNthCalledWith(2, 'headAndShouldersPattern')
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Double Top/Bottom pattern',
+      }),
+    )
+    expect(onSelect).toHaveBeenNthCalledWith(3, 'doubleTopBottomPattern')
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Elliott Impulse Wave',
+      }),
+    )
+    expect(onSelect).toHaveBeenNthCalledWith(4, 'elliottImpulseWave')
+    fireEvent.click(screen.getByRole('button', { name: 'Patterns' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', {
+        name: 'Elliott Correction Wave',
+      }),
+    )
+    expect(onSelect).toHaveBeenNthCalledWith(5, 'elliottCorrectionWave')
   })
 
   it('offers Text from the Annotation tools group and marks it active', async () => {
@@ -148,6 +264,91 @@ describe('DrawingToolMenu', () => {
     fireEvent.click(trigger)
     expect(
       await screen.findByRole('menuitemradio', { name: 'Star' }),
+    ).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('offers Price range and Long/Short Position tools', async () => {
+    const onSelect = vi.fn()
+    const { rerender } = render(
+      <DrawingToolMenu
+        group="prediction"
+        tool="cursor"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    const trigger = screen.getByRole('button', {
+      name: 'Prediction and measurement tools',
+    })
+    fireEvent.click(trigger)
+    const menu = await screen.findByRole('menu', {
+      name: 'Prediction and measurement tools',
+    })
+    expect(
+      within(menu)
+        .getAllByRole('menuitemradio')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'Price range',
+      'Date and Price Range',
+      'Anchored VWAP',
+      'Fixed Range Volume Profile',
+      'Long position',
+      'Short position',
+    ])
+    fireEvent.click(
+      within(menu).getByRole('menuitemradio', { name: 'Date and Price Range' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('datePriceRange')
+    rerender(
+      <DrawingToolMenu
+        group="prediction"
+        tool="datePriceRange"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    expect(trigger).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(trigger)
+    expect(
+      await screen.findByRole('menuitemradio', {
+        name: 'Date and Price Range',
+      }),
+    ).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Anchored VWAP' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('anchoredVwap')
+    rerender(
+      <DrawingToolMenu
+        group="prediction"
+        tool="anchoredVwap"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    expect(trigger).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(trigger)
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'Anchored VWAP' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Long position' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('longPosition')
+
+    rerender(
+      <DrawingToolMenu
+        group="prediction"
+        tool="shortPosition"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    expect(trigger).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(trigger)
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'Short position' }),
     ).toHaveAttribute('aria-checked', 'true')
   })
 })

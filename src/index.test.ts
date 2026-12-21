@@ -2,6 +2,10 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import * as exports from './index.js'
 import type {
   Bar,
+  ChartGridWorkspaceRecord,
+  ChartGridWorkspaceState,
+  ChartGridWorkspaceStorage,
+  ChartGridWorkspaceSummary,
   ChartMark,
   ChartLayoutRecord,
   ChartLayoutSummary,
@@ -31,15 +35,57 @@ describe('package root exports', () => {
       'BUILTIN_INDICATORS',
       'Hello',
       'TradingChart',
+      'TradingChartGrid',
+      'createChartGridWorkspaceId',
+      'createLocalStorageChartGridWorkspaceStorage',
       'createLocalStorageIndicatorTemplateStorage',
       'createSyntheticDatafeed',
+      'resolveChartGridWorkspaceStorage',
     ])
     expect(exports.BUILTIN_INDICATORS.map(({ id }) => id)).toEqual([
       'sma',
       'ema',
+      'hullMovingAverage',
+      'kaufmanAdaptiveMovingAverage',
+      'vwma',
+      'vwap',
+      'pivotPointsStandard',
       'rsi',
+      'trueStrengthIndex',
+      'chandeMomentumOscillator',
+      'choppinessIndex',
+      'ultimateOscillator',
       'macd',
+      'ppo',
+      'trix',
+      'awesomeOscillator',
+      'chaikinOscillator',
+      'chaikinVolatility',
+      'chaikinMoneyFlow',
       'bollingerBands',
+      'bollingerPercentB',
+      'bollingerBandwidth',
+      'donchianChannels',
+      'ichimokuCloud',
+      'volumeProfileVisibleRange',
+      'volume',
+      'stochastic',
+      'stochasticRsi',
+      'williamsR',
+      'aroon',
+      'atr',
+      'averageDirectionalIndex',
+      'vortex',
+      'supertrend',
+      'keltnerChannels',
+      'cci',
+      'roc',
+      'elderForceIndex',
+      'mfi',
+      'obv',
+      'priceVolumeTrend',
+      'accumulationDistribution',
+      'parabolicSar',
     ])
     expectTypeOf(exports.createSyntheticDatafeed).returns.toEqualTypeOf<
       NonNullable<TradingChartProps['datafeed']>
@@ -88,6 +134,17 @@ describe('public types', () => {
       defaultIndicators?: readonly IndicatorConfig[]
       onIndicatorsChange?: (indicators: readonly IndicatorConfig[]) => void
     }>()
+  })
+
+  it('exports chart-grid workspace storage contracts', () => {
+    expectTypeOf<ChartGridWorkspaceRecord['content']>().toEqualTypeOf<string>()
+    expectTypeOf<
+      ChartGridWorkspaceSummary['updatedAt']
+    >().toEqualTypeOf<number>()
+    expectTypeOf<ChartGridWorkspaceState['layout']>().toEqualTypeOf<
+      'single' | 'twoColumns' | 'twoRows' | 'four'
+    >()
+    expectTypeOf<ChartGridWorkspaceStorage['save']>().toBeFunction()
   })
 
   it('exports the public indicator definition and output types', () => {

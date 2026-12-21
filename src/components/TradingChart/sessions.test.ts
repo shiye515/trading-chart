@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { isSessionMinute, parseSession } from './sessions.js'
+import {
+  isSessionMinute,
+  parseSession,
+  sessionOpenBucketStart,
+} from './sessions.js'
 
 const utc = (value: string) => Date.parse(value)
 
@@ -85,5 +89,82 @@ describe('session parsing', () => {
     expect(
       isSessionMinute(utc('2026-01-05T14:30:00Z'), 'No/Such_Zone', schedule),
     ).toBe(true)
+  })
+
+  it('anchors an aggregate bucket to its first regular-session opening', () => {
+    const schedule = parseSession('0930-1600:23456')
+    expect(
+      sessionOpenBucketStart(
+        utc('2026-01-05T14:00:00Z'),
+        'America/New_York',
+        schedule,
+        60 * 60_000,
+      ),
+    ).toBe(utc('2026-01-05T14:30:00Z'))
+    expect(
+      sessionOpenBucketStart(
+        utc('2026-01-05T15:00:00Z'),
+        'America/New_York',
+        schedule,
+        60 * 60_000,
+      ),
+    ).toBe(utc('2026-01-05T14:30:00Z'))
+  })
+
+  it('tracks session openings across DST, overnight, and split schedules', () => {
+    const weekdays = parseSession('0930-1600:23456')
+    expect(
+      sessionOpenBucketStart(
+        utc('2026-03-09T13:00:00Z'),
+        'America/New_York',
+        weekdays,
+        60 * 60_000,
+      ),
+    ).toBe(utc('2026-03-09T13:30:00Z'))
+
+    const overnight = parseSession('2200-0200:1')
+    expect(
+      sessionOpenBucketStart(
+        utc('2026-01-05T01:00:00Z'),
+        'UTC',
+        overnight,
+        60_000,
+      ),
+    ).toBe(utc('2026-01-04T22:00:00Z'))
+
+    const split = parseSession('0900-1200:23456;1300-1600:23456')
+    expect(
+      sessionOpenBucketStart(utc('2026-01-05T13:00:00Z'), 'UTC', split, 60_000),
+    ).toBe(utc('2026-01-05T09:00:00Z'))
+  })
+
+  it('returns null for all-day, missing, invalid, and zero-duration schedules', () => {
+    expect(
+      sessionOpenBucketStart(
+        utc('2026-01-05T09:00:00Z'),
+        'UTC',
+        parseSession('24x7'),
+        60_000,
+      ),
+    ).toBeNull()
+    expect(
+      sessionOpenBucketStart(utc('2026-01-05T09:00:00Z'), 'UTC', null, 60_000),
+    ).toBeNull()
+    expect(
+      sessionOpenBucketStart(
+        utc('2026-01-05T09:00:00Z'),
+        'No/Such_Zone',
+        parseSession('0930-1600:23456'),
+        60_000,
+      ),
+    ).toBeNull()
+    expect(
+      sessionOpenBucketStart(
+        utc('2026-01-05T09:00:00Z'),
+        'UTC',
+        parseSession('0930-1600:23456'),
+        0,
+      ),
+    ).toBeNull()
   })
 })

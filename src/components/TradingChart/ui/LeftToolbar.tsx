@@ -6,13 +6,12 @@ import {
   ChevronRightIcon,
   CursorIcon,
   FibonacciIcon,
+  FibonacciExtensionIcon,
   HideIcon,
   LockIcon,
   MagnetIcon,
   MeasureIcon,
   ObjectTreeIcon,
-  PatternsIcon,
-  PredictionIcon,
   RemoveIcon,
   StayInDrawingIcon,
   ZoomInIcon,
@@ -109,11 +108,35 @@ export function LeftToolbar({
               active={tool === 'fibonacciRetracement'}
               onClick={() => onToolChange?.('fibonacciRetracement')}
             />
-            <ToolbarButton label="Patterns" icon={<PatternsIcon />} disabled />
             <ToolbarButton
-              label="Prediction and measurement tools"
-              icon={<PredictionIcon />}
-              disabled
+              label="Fibonacci Fan"
+              icon={<FibonacciIcon />}
+              active={tool === 'fibonacciFan'}
+              onClick={() => onToolChange?.('fibonacciFan')}
+            />
+            <ToolbarButton
+              label="Fibonacci Time Zones"
+              icon={<FibonacciIcon />}
+              active={tool === 'fibonacciTimeZones'}
+              onClick={() => onToolChange?.('fibonacciTimeZones')}
+            />
+            <ToolbarButton
+              label="Trend-Based Fib Extension"
+              icon={<FibonacciExtensionIcon />}
+              active={tool === 'fibonacciExtension'}
+              onClick={() => onToolChange?.('fibonacciExtension')}
+            />
+            <DrawingToolMenu
+              group="patterns"
+              tool={tool}
+              onSelect={(next) => onToolChange?.(next)}
+              variables={menuVariables}
+            />
+            <DrawingToolMenu
+              group="prediction"
+              tool={tool}
+              onSelect={(next) => onToolChange?.(next)}
+              variables={menuVariables}
             />
             <DrawingToolMenu
               group="shapes"
@@ -187,6 +210,7 @@ export function LeftToolbar({
               label="Remove all drawing tools"
               icon={<RemoveIcon />}
               disabled={!hasDrawings}
+              unavailableHint="No drawing objects are available."
               onClick={onClearAll}
             />
           </ToolGroup>

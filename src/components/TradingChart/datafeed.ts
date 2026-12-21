@@ -65,6 +65,8 @@ export interface SymbolSearchResult {
 export interface SymbolInfo extends SymbolSearchResult {
   timezone: string
   session: string
+  /** Optional extended-hours weekly session schedule, using the same syntax. */
+  extendedSession?: string
   /** Positive integer price denominator. */
   priceScale: number
   /** Positive integer number of units per tick. */
@@ -83,11 +85,14 @@ export interface HistoryRequest {
 
 /** One page of minute history. */
 export interface HistoryResult {
-  /** All available minutes in the window plus any backfill, strictly ascending. */
+  /** Available minutes plus backfill in ascending order; empty when none are available. */
   bars: readonly Bar[]
-  /** True when no earlier history exists, even if this page contains bars. */
+  /** True when no earlier history exists; may be true with an empty bars array. */
   noData: boolean
 }
+
+/** Live stream state reported by an optional Datafeed subscription callback. */
+export type DatafeedStreamStatus = 'connected' | 'disconnected'
 
 /** A source of historical and live one-minute OHLCV bars. */
 export interface Datafeed {
@@ -114,6 +119,7 @@ export interface Datafeed {
     info: SymbolInfo,
     onBar: (bar: Bar) => void,
     subscriberId: string,
+    onStatus?: (status: DatafeedStreamStatus) => void,
   ): void
   /** Stop only the subscription registered with this ID. */
   unsubscribeBars(subscriberId: string): void

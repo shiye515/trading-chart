@@ -1,13 +1,28 @@
 import type { Bar, ViewportState } from './model.js'
 import { CHART_LAYOUT as L } from './defaults.js'
 
-type PriceRange = { min: number; max: number }
+export interface PriceRange {
+  min: number
+  max: number
+}
 
 export interface PriceScaleState {
   mode: 'regular' | 'percent' | 'indexed100' | 'log'
   side: 'left' | 'right'
   inverted: boolean
   manualRange: PriceRange | null
+}
+
+export function isPriceRangeCompatible(
+  range: PriceRange,
+  mode: PriceScaleState['mode'],
+): boolean {
+  return (
+    Number.isFinite(range.min) &&
+    Number.isFinite(range.max) &&
+    range.min < range.max &&
+    (mode !== 'log' || range.min > 0)
+  )
 }
 
 export const DEFAULT_PRICE_SCALE: PriceScaleState = {

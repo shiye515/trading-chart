@@ -29,13 +29,13 @@ describe('StyleMenu', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true')
     const menu = within(screen.getByRole('menu', { name: 'Chart styles' }))
     const items = menu.getAllByRole('menuitemradio')
-    expect(items).toHaveLength(13)
+    expect(items).toHaveLength(18)
     expect(items.map((item) => item.textContent)).toEqual(
       CHART_STYLES.map((style) => style.label),
     )
     expect(
       new Set(items.map((item) => item.querySelector('svg')?.outerHTML)).size,
-    ).toBe(13)
+    ).toBe(18)
     const checked = menu.getByRole('menuitemradio', { checked: true })
     expect(checked).toHaveAccessibleName('Candles')
     expect(checked).toHaveFocus()

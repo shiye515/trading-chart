@@ -3,20 +3,34 @@ import type { ThemeVariables } from '../theme.js'
 import type { DrawingTool } from '../drawings/types.js'
 import {
   ArrowMarkerIcon,
+  AnchoredVwapIcon,
   AnnotationIcon,
   CircleMarkerIcon,
+  CrossLineIcon,
+  DatePriceRangeIcon,
+  ExtendedLineIcon,
   EmojiIcon,
+  EllipseIcon,
   FlagMarkerIcon,
   HorizontalLineIcon,
+  HorizontalRayIcon,
+  LongPositionIcon,
+  MeasureIcon,
+  PredictionIcon,
+  ParallelChannelIcon,
+  PatternsIcon,
   RayIcon,
   ShapesIcon,
   StarMarkerIcon,
+  ShortPositionIcon,
   TrendLineIcon,
+  VerticalLineIcon,
 } from '../icons.js'
 import { Menu, MenuItem } from './Menu.js'
 import { ToolbarButton } from './ToolbarButton.js'
 
-export type DrawingToolGroup = 'lines' | 'shapes' | 'annotations' | 'icons'
+export type DrawingToolGroup =
+  'lines' | 'shapes' | 'annotations' | 'icons' | 'prediction' | 'patterns'
 
 const TOOLS: Record<
   DrawingToolGroup,
@@ -25,15 +39,39 @@ const TOOLS: Record<
   lines: [
     { id: 'trendLine', name: 'Trend line' },
     { id: 'horizontalLine', name: 'Horizontal line' },
+    { id: 'horizontalRay', name: 'Horizontal Ray' },
+    { id: 'verticalLine', name: 'Vertical line' },
+    { id: 'crossLine', name: 'Cross line' },
+    { id: 'extendedLine', name: 'Extended line' },
     { id: 'ray', name: 'Ray' },
   ],
-  shapes: [{ id: 'rectangle', name: 'Rectangle' }],
+  shapes: [
+    { id: 'rectangle', name: 'Rectangle' },
+    { id: 'ellipse', name: 'Ellipse' },
+    { id: 'parallelChannel', name: 'Parallel Channel' },
+    { id: 'pitchfork', name: "Andrews' Pitchfork" },
+  ],
   annotations: [{ id: 'text', name: 'Text' }],
   icons: [
     { id: 'starMarker', name: 'Star' },
     { id: 'flagMarker', name: 'Flag' },
     { id: 'circleMarker', name: 'Circle' },
     { id: 'arrowMarker', name: 'Arrow' },
+  ],
+  prediction: [
+    { id: 'priceRange', name: 'Price range' },
+    { id: 'datePriceRange', name: 'Date and Price Range' },
+    { id: 'anchoredVwap', name: 'Anchored VWAP' },
+    { id: 'fixedRangeVolumeProfile', name: 'Fixed Range Volume Profile' },
+    { id: 'longPosition', name: 'Long position' },
+    { id: 'shortPosition', name: 'Short position' },
+  ],
+  patterns: [
+    { id: 'trianglePattern', name: 'Triangle pattern' },
+    { id: 'headAndShouldersPattern', name: 'Head and Shoulders' },
+    { id: 'doubleTopBottomPattern', name: 'Double Top/Bottom pattern' },
+    { id: 'elliottImpulseWave', name: 'Elliott Impulse Wave' },
+    { id: 'elliottCorrectionWave', name: 'Elliott Correction Wave' },
   ],
 }
 
@@ -42,10 +80,31 @@ const Icon = ({ tool }: { tool: DrawingTool }): ReactElement => {
   if (tool === 'flagMarker') return <FlagMarkerIcon />
   if (tool === 'circleMarker') return <CircleMarkerIcon />
   if (tool === 'arrowMarker') return <ArrowMarkerIcon />
+  if (tool === 'priceRange') return <MeasureIcon />
+  if (tool === 'datePriceRange') return <DatePriceRangeIcon />
+  if (tool === 'anchoredVwap') return <AnchoredVwapIcon />
+  if (tool === 'fixedRangeVolumeProfile') return <PredictionIcon />
+  if (tool === 'longPosition') return <LongPositionIcon />
+  if (tool === 'shortPosition') return <ShortPositionIcon />
   if (tool === 'text') return <AnnotationIcon />
   if (tool === 'horizontalLine') return <HorizontalLineIcon />
+  if (tool === 'horizontalRay') return <HorizontalRayIcon />
+  if (tool === 'verticalLine') return <VerticalLineIcon />
+  if (tool === 'crossLine') return <CrossLineIcon />
+  if (tool === 'extendedLine') return <ExtendedLineIcon />
   if (tool === 'ray') return <RayIcon />
   if (tool === 'rectangle') return <ShapesIcon />
+  if (tool === 'ellipse') return <EllipseIcon />
+  if (tool === 'parallelChannel') return <ParallelChannelIcon />
+  if (tool === 'pitchfork') return <ParallelChannelIcon />
+  if (
+    tool === 'trianglePattern' ||
+    tool === 'headAndShouldersPattern' ||
+    tool === 'doubleTopBottomPattern' ||
+    tool === 'elliottImpulseWave' ||
+    tool === 'elliottCorrectionWave'
+  )
+    return <PatternsIcon />
   return <TrendLineIcon />
 }
 
@@ -74,7 +133,11 @@ export function DrawingToolMenu({
         ? 'Geometric shapes'
         : group === 'annotations'
           ? 'Annotation tools'
-          : 'Icons'
+          : group === 'icons'
+            ? 'Icons'
+            : group === 'prediction'
+              ? 'Prediction and measurement tools'
+              : 'Patterns'
   return (
     <>
       <ToolbarButton
@@ -87,8 +150,12 @@ export function DrawingToolMenu({
             <ShapesIcon />
           ) : group === 'annotations' ? (
             <AnnotationIcon />
-          ) : (
+          ) : group === 'icons' ? (
             <EmojiIcon />
+          ) : group === 'prediction' ? (
+            <PredictionIcon />
+          ) : (
+            <PatternsIcon />
           )
         }
         active={active !== undefined}
@@ -117,7 +184,11 @@ export function DrawingToolMenu({
               ? 'Shape drawing tools'
               : group === 'annotations'
                 ? 'Annotation tools'
-                : 'Icon markers'
+                : group === 'icons'
+                  ? 'Icon markers'
+                  : group === 'prediction'
+                    ? 'Prediction and measurement tools'
+                    : 'Pattern drawing tools'
         }
         variables={variables}
       >

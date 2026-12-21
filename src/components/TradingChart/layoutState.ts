@@ -28,9 +28,14 @@ export interface LayoutStateInput {
   showOHLC: boolean
   showChange: boolean
   showVolume: boolean
+  showVolumeOverlay: boolean
+  showHorizontalGrid: boolean
+  showVerticalGrid: boolean
+  showLastPriceLine: boolean
   indicators: readonly IndicatorConfig[]
   drawings: readonly DrawingObject[]
   comparisonSymbols?: readonly string[]
+  indicatorPaneHeightRatios?: readonly number[]
 }
 
 export interface LayoutState extends LayoutStateInput {
@@ -44,11 +49,31 @@ const PRICE_SCALE_SIDES = new Set(['left', 'right'])
 const DRAWING_TYPES = new Set<DrawingType>([
   'trendLine',
   'horizontalLine',
+  'horizontalRay',
+  'verticalLine',
+  'crossLine',
+  'extendedLine',
+  'parallelChannel',
+  'pitchfork',
+  'trianglePattern',
+  'headAndShouldersPattern',
+  'doubleTopBottomPattern',
+  'elliottImpulseWave',
+  'elliottCorrectionWave',
+  'fibonacciExtension',
   'ray',
   'rectangle',
+  'ellipse',
+  'fibonacciFan',
+  'fibonacciTimeZones',
   'fibonacciRetracement',
   'text',
   'priceRange',
+  'datePriceRange',
+  'anchoredVwap',
+  'fixedRangeVolumeProfile',
+  'longPosition',
+  'shortPosition',
   'starMarker',
   'flagMarker',
   'circleMarker',
@@ -188,14 +213,32 @@ function parseDrawings(value: unknown): DrawingObject[] {
       'Saved layout has invalid text annotation content.',
     )
     const expectedAnchorCount =
-      drawing.type === 'horizontalLine' ||
-      drawing.type === 'text' ||
-      drawing.type === 'starMarker' ||
-      drawing.type === 'flagMarker' ||
-      drawing.type === 'circleMarker' ||
-      drawing.type === 'arrowMarker'
-        ? 1
-        : 2
+      drawing.type === 'elliottCorrectionWave'
+        ? 4
+        : drawing.type === 'elliottImpulseWave'
+          ? 6
+          : drawing.type === 'headAndShouldersPattern'
+            ? 5
+            : drawing.type === 'parallelChannel' ||
+                drawing.type === 'pitchfork' ||
+                drawing.type === 'trianglePattern' ||
+                drawing.type === 'doubleTopBottomPattern' ||
+                drawing.type === 'fibonacciExtension'
+              ? 3
+              : drawing.type === 'fixedRangeVolumeProfile'
+                ? 2
+                : drawing.type === 'horizontalLine' ||
+                    drawing.type === 'horizontalRay' ||
+                    drawing.type === 'verticalLine' ||
+                    drawing.type === 'crossLine' ||
+                    drawing.type === 'text' ||
+                    drawing.type === 'anchoredVwap' ||
+                    drawing.type === 'starMarker' ||
+                    drawing.type === 'flagMarker' ||
+                    drawing.type === 'circleMarker' ||
+                    drawing.type === 'arrowMarker'
+                  ? 1
+                  : 2
     assert(
       drawing.anchors.length === expectedAnchorCount,
       'Saved layout has the wrong number of drawing anchors.',
@@ -242,6 +285,17 @@ function parseComparisonSymbols(value: unknown): string[] {
   return [...value]
 }
 
+function parseIndicatorPaneHeightRatios(value: unknown): number[] | undefined {
+  if (value === undefined) return undefined
+  assert(
+    Array.isArray(value) &&
+      value.length <= 16 &&
+      value.every((ratio) => finite(ratio) && ratio > 0 && ratio < 1),
+    'Saved layout has invalid indicator pane height ratios.',
+  )
+  return [...value]
+}
+
 function parsePayload(value: unknown): LayoutState {
   const payload = record(value)
   assert(
@@ -264,8 +318,19 @@ function parsePayload(value: unknown): LayoutState {
         payload.sessionMode === 'extended') &&
       typeof payload.showOHLC === 'boolean' &&
       typeof payload.showChange === 'boolean' &&
-      typeof payload.showVolume === 'boolean',
+      typeof payload.showVolume === 'boolean' &&
+      (typeof payload.showVolumeOverlay === 'undefined' ||
+        typeof payload.showVolumeOverlay === 'boolean') &&
+      (typeof payload.showHorizontalGrid === 'undefined' ||
+        typeof payload.showHorizontalGrid === 'boolean') &&
+      (typeof payload.showVerticalGrid === 'undefined' ||
+        typeof payload.showVerticalGrid === 'boolean') &&
+      (typeof payload.showLastPriceLine === 'undefined' ||
+        typeof payload.showLastPriceLine === 'boolean'),
     'Saved layout has invalid chart settings.',
+  )
+  const indicatorPaneHeightRatios = parseIndicatorPaneHeightRatios(
+    payload.indicatorPaneHeightRatios,
   )
   return {
     schemaVersion: LAYOUT_SCHEMA_VERSION,
@@ -279,9 +344,16 @@ function parsePayload(value: unknown): LayoutState {
     showOHLC: payload.showOHLC,
     showChange: payload.showChange,
     showVolume: payload.showVolume,
+    showVolumeOverlay: payload.showVolumeOverlay !== false,
+    showHorizontalGrid: payload.showHorizontalGrid !== false,
+    showVerticalGrid: payload.showVerticalGrid !== false,
+    showLastPriceLine: payload.showLastPriceLine !== false,
     indicators: parseIndicators(payload.indicators),
     drawings: parseDrawings(payload.drawings),
     comparisonSymbols: parseComparisonSymbols(payload.comparisonSymbols),
+    ...(indicatorPaneHeightRatios === undefined
+      ? {}
+      : { indicatorPaneHeightRatios }),
   }
 }
 
@@ -299,9 +371,14 @@ export function serializeLayoutState(state: LayoutStateInput): string {
     showOHLC: state.showOHLC,
     showChange: state.showChange,
     showVolume: state.showVolume,
+    showVolumeOverlay: state.showVolumeOverlay,
+    showHorizontalGrid: state.showHorizontalGrid,
+    showVerticalGrid: state.showVerticalGrid,
+    showLastPriceLine: state.showLastPriceLine,
     indicators: state.indicators,
     drawings: state.drawings,
     comparisonSymbols: state.comparisonSymbols ?? [],
+    indicatorPaneHeightRatios: state.indicatorPaneHeightRatios,
   })
   try {
     return JSON.stringify(payload)

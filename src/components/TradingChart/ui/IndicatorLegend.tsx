@@ -72,21 +72,22 @@ export const IndicatorLegend = forwardRef<
             <span className="tc-indicator-legend__name">
               {indicator.definition.shortName}
             </span>
-            {indicator.definition.plots.map((plot) => {
-              const value = point?.values[plot.id]
-              return (
-                <span key={plot.id} className="tc-indicator-legend__value">
-                  <span className="tc-indicator-legend__label">
-                    {plot.name}
+            {indicator.definition.id !== 'volumeProfileVisibleRange' &&
+              indicator.definition.plots.map((plot) => {
+                const value = point?.values[plot.id]
+                return (
+                  <span key={plot.id} className="tc-indicator-legend__value">
+                    <span className="tc-indicator-legend__label">
+                      {plot.name}
+                    </span>
+                    <span>
+                      {typeof value === 'number' && Number.isFinite(value)
+                        ? formatValue(value)
+                        : NO_VALUE}
+                    </span>
                   </span>
-                  <span>
-                    {typeof value === 'number' && Number.isFinite(value)
-                      ? formatValue(value)
-                      : NO_VALUE}
-                  </span>
-                </span>
-              )
-            })}
+                )
+              })}
             <button
               type="button"
               aria-label={`Settings for ${indicator.definition.name}`}

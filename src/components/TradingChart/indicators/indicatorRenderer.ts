@@ -61,9 +61,80 @@ export function renderIndicatorPane(
   if (!sample.length) return
   let min = Math.min(...sample)
   let max = Math.max(...sample)
-  if (indicator.definition.id === 'rsi') {
+  const williamsR = indicator.definition.id === 'williamsR'
+  const aroon = indicator.definition.id === 'aroon'
+  const adx = indicator.definition.id === 'averageDirectionalIndex'
+  const tsi = indicator.definition.id === 'trueStrengthIndex'
+  const ultimateOscillator = indicator.definition.id === 'ultimateOscillator'
+  const cmo = indicator.definition.id === 'chandeMomentumOscillator'
+  const chop = indicator.definition.id === 'choppinessIndex'
+  const percentB = indicator.definition.id === 'bollingerPercentB'
+  const bandwidth = indicator.definition.id === 'bollingerBandwidth'
+  const vortex = indicator.definition.id === 'vortex'
+  const boundedOscillator =
+    indicator.definition.id === 'rsi' ||
+    indicator.definition.id === 'stochastic' ||
+    indicator.definition.id === 'stochasticRsi' ||
+    indicator.definition.id === 'stochasticRsi' ||
+    indicator.definition.id === 'mfi' ||
+    adx
+  if (williamsR) {
+    min = -100
+    max = 0
+  } else if (tsi) {
+    min = -100
+    max = 100
+  } else if (cmo) {
+    min = -100
+    max = 100
+  } else if (boundedOscillator || aroon || ultimateOscillator || chop) {
     min = 0
     max = 100
+  } else if (percentB) {
+    min = Math.min(min, 0)
+    max = Math.max(max, 1)
+  } else if (bandwidth) {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (vortex) {
+    min = 0
+    max = Math.max(1, max)
+  } else if (indicator.definition.id === 'atr') {
+    min = 0
+    if (max <= 0) max = 1
+  } else if (indicator.definition.id === 'cci') {
+    min = Math.min(min, -100)
+    max = Math.max(max, 100)
+  } else if (indicator.definition.id === 'roc') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (indicator.definition.id === 'obv') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (indicator.definition.id === 'priceVolumeTrend') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (indicator.definition.id === 'accumulationDistribution') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (
+    indicator.definition.id === 'chaikinOscillator' ||
+    indicator.definition.id === 'chaikinVolatility'
+  ) {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (indicator.definition.id === 'chaikinMoneyFlow') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (indicator.definition.id === 'ppo') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (indicator.definition.id === 'trix') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
+  } else if (indicator.definition.id === 'elderForceIndex') {
+    min = Math.min(min, 0)
+    max = Math.max(max, 0)
   } else if (
     indicator.definition.plots.some((plot) => plot.type === 'histogram')
   ) {
@@ -87,16 +158,134 @@ export function renderIndicatorPane(
   ctx.textAlign = axisSide === 'left' ? 'right' : 'left'
   ctx.lineWidth = 1
   ctx.setLineDash([1, 2])
-  for (let tick = 0; tick <= 2; tick++) {
-    const value = max - ((max - min) * tick) / 2
+  const boundedMomentum =
+    indicator.definition.id === 'stochastic' ||
+    indicator.definition.id === 'stochasticRsi' ||
+    indicator.definition.id === 'stochasticRsi' ||
+    indicator.definition.id === 'mfi' ||
+    williamsR ||
+    aroon ||
+    adx ||
+    vortex ||
+    ultimateOscillator ||
+    chop
+  const tickCount = tsi || cmo ? 4 : boundedMomentum ? 5 : 2
+  for (let tick = 0; tick <= tickCount; tick++) {
+    const value = max - ((max - min) * tick) / tickCount
     const row = y(value)
-    ctx.strokeStyle = theme.gridColor
+    const referenceLevel = williamsR
+      ? value === -20 || value === -80
+      : aroon
+        ? value === 30 || value === 70
+        : adx
+          ? value === 25
+          : vortex
+            ? value === 1
+            : ultimateOscillator
+              ? value === 30 || value === 70
+              : cmo
+                ? value === -50 || value === 50
+                : chop
+                  ? false
+                  : value === 20 || value === 80
+    ctx.strokeStyle =
+      boundedMomentum && referenceLevel ? theme.axisMinorColor : theme.gridColor
     ctx.beginPath()
     ctx.moveTo(plotX, row + 0.5)
     ctx.lineTo(plotX + plotWidth, row + 0.5)
     ctx.stroke()
     ctx.fillStyle = theme.axisMinorColor
     ctx.fillText(formatValue(value), axisX, row, 58)
+  }
+  if (
+    williamsR ||
+    aroon ||
+    adx ||
+    vortex ||
+    tsi ||
+    ultimateOscillator ||
+    cmo ||
+    chop ||
+    percentB
+  ) {
+    ctx.strokeStyle = theme.axisMinorColor
+    ctx.lineWidth = 1
+    ctx.setLineDash([4, 3])
+    const levels = williamsR
+      ? [-80, -20]
+      : aroon
+        ? [30, 70]
+        : tsi
+          ? [-25, 25]
+          : cmo
+            ? [-50, 50]
+            : adx
+              ? [25]
+              : vortex
+                ? [1]
+                : chop
+                  ? [38.2, 61.8]
+                  : percentB
+                    ? [0, 1]
+                    : [30, 70]
+    for (const value of levels) {
+      const row = y(value)
+      ctx.beginPath()
+      ctx.moveTo(plotX, row + 0.5)
+      ctx.lineTo(plotX + plotWidth, row + 0.5)
+      ctx.stroke()
+      if (percentB) {
+        ctx.fillStyle = theme.axisMinorColor
+        ctx.textAlign = axisSide === 'left' ? 'right' : 'left'
+        ctx.fillText(formatValue(value), axisX, row, 58)
+      } else if (vortex) {
+        ctx.fillStyle = theme.axisMinorColor
+        ctx.textAlign = axisSide === 'left' ? 'right' : 'left'
+        ctx.fillText(formatValue(value), axisX, row, 58)
+      }
+    }
+    if (adx || tsi || ultimateOscillator || cmo) {
+      const row = y(0)
+      ctx.beginPath()
+      ctx.moveTo(plotX, row + 0.5)
+      ctx.lineTo(plotX + plotWidth, row + 0.5)
+      ctx.stroke()
+    }
+  } else if (indicator.definition.id === 'cci') {
+    ctx.strokeStyle = theme.axisMinorColor
+    ctx.lineWidth = 1
+    ctx.setLineDash([4, 3])
+    for (const value of [-100, 100]) {
+      const row = y(value)
+      ctx.beginPath()
+      ctx.moveTo(plotX, row + 0.5)
+      ctx.lineTo(plotX + plotWidth, row + 0.5)
+      ctx.stroke()
+    }
+  } else if (
+    indicator.definition.id === 'roc' ||
+    indicator.definition.id === 'obv' ||
+    indicator.definition.id === 'priceVolumeTrend' ||
+    indicator.definition.id === 'accumulationDistribution' ||
+    indicator.definition.id === 'chaikinOscillator' ||
+    indicator.definition.id === 'chaikinVolatility' ||
+    indicator.definition.id === 'chaikinMoneyFlow' ||
+    indicator.definition.id === 'ppo' ||
+    indicator.definition.id === 'trix' ||
+    cmo ||
+    tsi ||
+    adx ||
+    bandwidth ||
+    indicator.definition.id === 'elderForceIndex'
+  ) {
+    ctx.strokeStyle = theme.axisMinorColor
+    ctx.lineWidth = 1
+    ctx.setLineDash([4, 3])
+    const row = y(0)
+    ctx.beginPath()
+    ctx.moveTo(plotX, row + 0.5)
+    ctx.lineTo(plotX + plotWidth, row + 0.5)
+    ctx.stroke()
   }
   ctx.setLineDash([])
 

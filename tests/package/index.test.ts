@@ -20,8 +20,12 @@ import { renderToString } from 'react-dom/server'
 import * as pkg from '@shiye515/trading-chart'
 const markup = renderToString(pkg.Hello({ name: 'ESM' }))
 const chart = renderToString(createElement(pkg.TradingChart))
+const grid = renderToString(createElement(pkg.TradingChartGrid, null,
+  createElement('span', null, 'Grid pane one'),
+  createElement('span', null, 'Grid pane two')
+))
 const indicatorIds = pkg.BUILTIN_INDICATORS.map(({ id }) => id)
-console.log(JSON.stringify({ keys: Object.keys(pkg).sort(), markup, chart, indicatorIds }))
+console.log(JSON.stringify({ keys: Object.keys(pkg).sort(), markup, chart, grid, indicatorIds }))
 `
 
 const cjsScript = `
@@ -32,8 +36,12 @@ const { renderToString } = require('react-dom/server')
 const pkg = require('@shiye515/trading-chart')
 const markup = renderToString(pkg.Hello({ name: 'CJS' }))
 const chart = renderToString(React.createElement(pkg.TradingChart))
+const grid = renderToString(React.createElement(pkg.TradingChartGrid, null,
+  React.createElement('span', null, 'Grid pane one'),
+  React.createElement('span', null, 'Grid pane two')
+))
 const indicatorIds = pkg.BUILTIN_INDICATORS.map(({ id }) => id)
-console.log(JSON.stringify({ keys: Object.keys(pkg).sort(), markup, chart, indicatorIds }))
+console.log(JSON.stringify({ keys: Object.keys(pkg).sort(), markup, chart, grid, indicatorIds }))
 `
 
 describe('built package', () => {
@@ -43,16 +51,58 @@ describe('built package', () => {
       'BUILTIN_INDICATORS',
       'Hello',
       'TradingChart',
+      'TradingChartGrid',
+      'createChartGridWorkspaceId',
+      'createLocalStorageChartGridWorkspaceStorage',
       'createLocalStorageIndicatorTemplateStorage',
       'createSyntheticDatafeed',
+      'resolveChartGridWorkspaceStorage',
     ])
     expect(result.markup).toBe('<div class="tc-hello">Hello, ESM!</div>')
     expect(result.indicatorIds).toEqual([
       'sma',
       'ema',
+      'hullMovingAverage',
+      'kaufmanAdaptiveMovingAverage',
+      'vwma',
+      'vwap',
+      'pivotPointsStandard',
       'rsi',
+      'trueStrengthIndex',
+      'chandeMomentumOscillator',
+      'choppinessIndex',
+      'ultimateOscillator',
       'macd',
+      'ppo',
+      'trix',
+      'awesomeOscillator',
+      'chaikinOscillator',
+      'chaikinVolatility',
+      'chaikinMoneyFlow',
       'bollingerBands',
+      'bollingerPercentB',
+      'bollingerBandwidth',
+      'donchianChannels',
+      'ichimokuCloud',
+      'volumeProfileVisibleRange',
+      'volume',
+      'stochastic',
+      'stochasticRsi',
+      'williamsR',
+      'aroon',
+      'atr',
+      'averageDirectionalIndex',
+      'vortex',
+      'supertrend',
+      'keltnerChannels',
+      'cci',
+      'roc',
+      'elderForceIndex',
+      'mfi',
+      'obv',
+      'priceVolumeTrend',
+      'accumulationDistribution',
+      'parabolicSar',
     ])
   })
 
@@ -62,16 +112,58 @@ describe('built package', () => {
       'BUILTIN_INDICATORS',
       'Hello',
       'TradingChart',
+      'TradingChartGrid',
+      'createChartGridWorkspaceId',
+      'createLocalStorageChartGridWorkspaceStorage',
       'createLocalStorageIndicatorTemplateStorage',
       'createSyntheticDatafeed',
+      'resolveChartGridWorkspaceStorage',
     ])
     expect(result.markup).toBe('<div class="tc-hello">Hello, CJS!</div>')
     expect(result.indicatorIds).toEqual([
       'sma',
       'ema',
+      'hullMovingAverage',
+      'kaufmanAdaptiveMovingAverage',
+      'vwma',
+      'vwap',
+      'pivotPointsStandard',
       'rsi',
+      'trueStrengthIndex',
+      'chandeMomentumOscillator',
+      'choppinessIndex',
+      'ultimateOscillator',
       'macd',
+      'ppo',
+      'trix',
+      'awesomeOscillator',
+      'chaikinOscillator',
+      'chaikinVolatility',
+      'chaikinMoneyFlow',
       'bollingerBands',
+      'bollingerPercentB',
+      'bollingerBandwidth',
+      'donchianChannels',
+      'ichimokuCloud',
+      'volumeProfileVisibleRange',
+      'volume',
+      'stochastic',
+      'stochasticRsi',
+      'williamsR',
+      'aroon',
+      'atr',
+      'averageDirectionalIndex',
+      'vortex',
+      'supertrend',
+      'keltnerChannels',
+      'cci',
+      'roc',
+      'elderForceIndex',
+      'mfi',
+      'obv',
+      'priceVolumeTrend',
+      'accumulationDistribution',
+      'parabolicSar',
     ])
   })
 
@@ -110,6 +202,15 @@ describe('built package', () => {
     expect(esm.chart).toContain('tc-chart')
     expect(esm.chart).toContain('<canvas')
     expect(esm.chart).toBe(cjs.chart)
+  })
+
+  it('server-renders a chart grid through both entries', async () => {
+    const esm = await probe(esmScript)
+    const cjs = await probe(cjsScript)
+    expect(esm.grid).toContain('tc-chart-grid')
+    expect(esm.grid).toContain('Grid pane one')
+    expect(esm.grid).toContain('Grid pane two')
+    expect(esm.grid).toBe(cjs.grid)
   })
 
   it('resolves the offline instrument through both entries', async () => {

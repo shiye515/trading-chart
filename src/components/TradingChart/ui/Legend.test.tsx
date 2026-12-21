@@ -68,6 +68,18 @@ const mount = (props: Partial<LegendProps> = {}) => {
 }
 
 describe('Legend', () => {
+  it('uses the configured precision for OHLC and price change values', () => {
+    const { rows } = mount({ pricePrecision: 0 })
+    expect(rows()[0].textContent).toBe(`${TITLE}O105H109L103C108+3 (+2.86%)`)
+  })
+
+  it('accepts symbol-derived precision for raw prices and price differences', () => {
+    const { rows } = mount({ pricePrecision: 4 })
+    expect(rows()[0].textContent).toBe(
+      `${TITLE}O105.0000H109.0000L103.0000C108.0000+3.0000 (+2.86%)`,
+    )
+  })
+
   it('shows the last bar and its change against the bar before', () => {
     const { rows } = mount()
     expect(rows()[0].textContent).toBe(

@@ -5,6 +5,7 @@ import {
   createPriceScale,
   DEFAULT_PRICE_SCALE,
   dragPriceRange,
+  isPriceRangeCompatible,
   indexAtX,
   priceRangeOf,
   priceToY,
@@ -131,6 +132,17 @@ describe('price scales', () => {
     expect(dragPriceRange(prices, 'log', 1e9, 100)).toEqual(prices)
     expect(dragPriceRange(prices, 'log', NaN, 100)).toEqual(prices)
     expect(dragPriceRange(prices, 'regular', 10, 0)).toEqual(prices)
+  })
+
+  it('rejects malformed price ranges and non-positive log ranges', () => {
+    expect(isPriceRangeCompatible({ min: 10, max: 20 }, 'regular')).toBe(true)
+    expect(isPriceRangeCompatible({ min: 10, max: 20 }, 'log')).toBe(true)
+    expect(isPriceRangeCompatible({ min: -10, max: 20 }, 'regular')).toBe(true)
+    expect(isPriceRangeCompatible({ min: -10, max: 20 }, 'log')).toBe(false)
+    expect(isPriceRangeCompatible({ min: 10, max: 10 }, 'regular')).toBe(false)
+    expect(
+      isPriceRangeCompatible({ min: Number.NaN, max: 20 }, 'regular'),
+    ).toBe(false)
   })
 })
 

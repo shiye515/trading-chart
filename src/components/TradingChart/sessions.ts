@@ -59,6 +59,9 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat | null {
     formatter = new Intl.DateTimeFormat('en-US', {
       timeZone: zone,
       weekday: 'short',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
@@ -66,6 +69,123 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat | null {
     formatterCache.set(zone, formatter)
   }
   return formatter
+}
+
+interface ExchangeDateParts {
+  year: number
+  month: number
+  day: number
+  weekday: number
+  minute: number
+}
+
+function exchangeDateParts(
+  time: number,
+  timeZone: string,
+): ExchangeDateParts | null {
+  const formatter = formatterFor(timeZone)
+  if (!formatter || !Number.isFinite(time)) return null
+  const parts = new Map(
+    formatter
+      .formatToParts(new Date(time))
+      .map((part) => [part.type, part.value]),
+  )
+  const weekday = DAY_NUMBER[parts.get('weekday') ?? '']
+  const year = Number(parts.get('year'))
+  const month = Number(parts.get('month'))
+  const day = Number(parts.get('day'))
+  const hour = Number(parts.get('hour'))
+  const minute = Number(parts.get('minute'))
+  if (
+    weekday === undefined ||
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    !Number.isInteger(hour) ||
+    !Number.isInteger(minute)
+  )
+    return null
+  return { year, month, day, weekday, minute: hour * 60 + minute }
+}
+
+function utcTimeForExchangeMinute(
+  year: number,
+  month: number,
+  day: number,
+  minute: number,
+  timeZone: string,
+): number | null {
+  const target = Date.UTC(
+    year,
+    month - 1,
+    day,
+    Math.floor(minute / 60),
+    minute % 60,
+  )
+  let candidate = target
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const parts = exchangeDateParts(candidate, timeZone)
+    if (!parts) return null
+    const displayed = Date.UTC(
+      parts.year,
+      parts.month - 1,
+      parts.day,
+      Math.floor(parts.minute / 60),
+      parts.minute % 60,
+    )
+    const delta = target - displayed
+    if (delta === 0) return candidate
+    candidate += delta
+  }
+  return null
+}
+
+/** Return the session opening that starts the chart bucket containing it. */
+export function sessionOpenBucketStart(
+  utcBarTime: number,
+  exchangeTimeZone: string,
+  schedule: SessionSchedule | null,
+  bucketDurationMs: number,
+): number | null {
+  if (
+    !schedule ||
+    schedule.kind !== 'segments' ||
+    !Number.isFinite(utcBarTime) ||
+    !Number.isFinite(bucketDurationMs) ||
+    bucketDurationMs <= 0
+  )
+    return null
+  const current = exchangeDateParts(utcBarTime, exchangeTimeZone)
+  if (!current) return null
+  const currentDate = Date.UTC(current.year, current.month - 1, current.day)
+  const bucketEnd = utcBarTime + bucketDurationMs
+  let latestOpen: number | null = null
+  let firstOpenInBucket: number | null = null
+
+  for (let offset = -7; offset <= 7; offset += 1) {
+    const date = new Date(currentDate + offset * 86_400_000)
+    const weekday = date.getUTCDay() + 1
+    const opens = schedule.segments
+      .filter((segment) => segment.days.includes(weekday))
+      .map((segment) => segment.startMinute)
+    if (!opens.length) continue
+    const open = utcTimeForExchangeMinute(
+      date.getUTCFullYear(),
+      date.getUTCMonth() + 1,
+      date.getUTCDate(),
+      Math.min(...opens),
+      exchangeTimeZone,
+    )
+    if (open === null) continue
+    if (open >= utcBarTime && open < bucketEnd) {
+      if (firstOpenInBucket === null || open < firstOpenInBucket)
+        firstOpenInBucket = open
+    } else if (open < utcBarTime) {
+      if (latestOpen === null || open > latestOpen) latestOpen = open
+    }
+  }
+
+  return firstOpenInBucket ?? latestOpen
 }
 
 /** Test a UTC minute against the exchange-local weekly session schedule. */
