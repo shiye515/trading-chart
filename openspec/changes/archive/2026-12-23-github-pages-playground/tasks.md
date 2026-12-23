@@ -11,8 +11,8 @@
 
 ## 3. GitHub publication and verification
 
-- [ ] 3.1 Confirm `shiye515/trading-chart` exists or create it as a public repository, configure `origin`, push `main`, and verify the Pages deployment workflow succeeds for the pushed commit.
-- [ ] 3.2 Verify `https://shiye515.github.io/trading-chart/` and `/mobile.html` return the built demo and that each page's assets load from the project-site base path; rerun `pnpm check` and `git diff --check` as the final verification.
+- [x] 3.1 Confirm `shiye515/trading-chart` exists or create it as a public repository, configure `origin`, push `main`, and verify the Pages deployment workflow succeeds for the pushed commit.
+- [x] 3.2 Verify `https://shiye515.github.io/trading-chart/` and `/mobile.html` return the built demo and that each page's assets load from the project-site base path; rerun `pnpm check` and `git diff --check` as the final verification.
 
 ## Workflow follow-up
 
