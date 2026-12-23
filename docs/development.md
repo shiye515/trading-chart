@@ -16,6 +16,9 @@ published package):
 pnpm playground
 ```
 
+Try the [online desktop demo](https://shiye515.github.io/trading-chart/) or its
+[mobile debug page](https://shiye515.github.io/trading-chart/mobile.html).
+
 Use its **Demo data** selector to switch between the offline 24x7 feed, a
 sample New York regular session, and static bars when checking timezone or
 session behavior. Append `?scroll-test` to the playground URL to place the
