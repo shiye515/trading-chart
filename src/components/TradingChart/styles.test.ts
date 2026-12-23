@@ -47,6 +47,12 @@ describe('ensureStyles', () => {
       '.tc-dialog {',
       '.tc-dialog__tabs',
       '.tc-dialog__empty',
+      '.tc-indicator-picker',
+      '.tc-indicator-picker__results',
+      '.tc-indicator-picker__result',
+      '.tc-indicator-picker__result:hover',
+      '.tc-indicator-picker__result:focus-visible',
+      '.tc-indicator-picker__result span:last-child',
       '.tc-quick-search-dialog',
       '.tc-quick-search__results',
       '.tc-quick-search__group',
@@ -68,5 +74,18 @@ describe('ensureStyles', () => {
     ]) {
       expect(STYLES).toContain(selector)
     }
+  })
+
+  it('keeps indicator results themeable and scrollable', () => {
+    expect(STYLES).toMatch(
+      /\.tc-indicator-picker__results\s*\{[^}]*max-height: min\(420px, 55vh\);[^}]*overflow-y: auto;/s,
+    )
+    expect(STYLES).toMatch(
+      /\.tc-indicator-picker__result:hover,\s*\.tc-indicator-picker__result:focus-visible\s*\{[^}]*background: var\(--tc-hover-color\);/s,
+    )
+    expect(STYLES).toMatch(
+      /\.tc-indicator-picker__result span:last-child\s*\{[^}]*color: var\(--tc-muted-text-color\);/s,
+    )
+    expect(STYLES).toContain('max-height: min(360px, 45vh);')
   })
 })

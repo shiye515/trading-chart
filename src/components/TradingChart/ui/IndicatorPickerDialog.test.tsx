@@ -59,12 +59,14 @@ describe('IndicatorPickerDialog', () => {
         onAdd={onAdd}
       />,
     )
-    expect(
-      screen.getByRole('button', { name: 'Moving Average, Overlay' }),
-    ).toBeInTheDocument()
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Moving Average, Overlay' }),
-    )
+    const result = screen.getByRole('button', {
+      name: 'Moving Average, Overlay',
+    })
+    expect(result).toBeInTheDocument()
+    expect(result).toHaveClass('tc-indicator-picker__result')
+    expect(result).toHaveTextContent('Moving Average')
+    expect(result).toHaveTextContent('Overlay')
+    fireEvent.click(result)
     expect(onAdd).toHaveBeenCalledExactlyOnceWith('sma')
   })
 
