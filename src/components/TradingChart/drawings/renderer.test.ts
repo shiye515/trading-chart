@@ -6,7 +6,18 @@ import { computeGeometry } from '../renderer.js'
 import { createPriceScale, DEFAULT_PRICE_SCALE } from '../scale.js'
 import { drawingAnchorToPoint } from './coordinates.js'
 import { calculateFibonacciLevelPrice } from './fibonacci.js'
+import { fibonacciChannelPathsFor } from './fibonacciChannel.js'
 import { fibonacciFanPathsFor } from './fibonacciFan.js'
+import { fibonacciArcsGeometryFor } from './fibonacciArcs.js'
+import { fibonacciCirclesGeometryFor } from './fibonacciCircles.js'
+import { fibonacciSpiralGeometryFor } from './fibonacciSpiral.js'
+import { fibonacciWedgeGeometryFor } from './fibonacciWedge.js'
+import { brushPathPointsFor } from './brush.js'
+import { arrowLineGeometryFor } from './arrowLine.js'
+import { curvePointsFor } from './curve.js'
+import { doubleCurvePathsFor } from './doubleCurve.js'
+import { gannFanPathsFor } from './gannFan.js'
+import { gannBoxGeometryFor } from './gannBox.js'
 import { calculateAnchoredVwap } from './anchoredVwap.js'
 import type { DrawingAnchor, DrawingObject } from './types.js'
 import { layoutTextAnnotation } from './textAnnotation.js'
@@ -262,6 +273,466 @@ describe('drawing renderer', () => {
     ).toEqual(layout.lines)
     expect(ctx.calls.filter((call) => call.op === 'fillRect')).toHaveLength(1)
     expect(ctx.calls.filter((call) => call.op === 'strokeRect')).toHaveLength(1)
+  })
+
+  it('draws a Callout text box and leader from two stored anchors', () => {
+    const ctx = createFake2DContext()
+    const text = 'Resistance'
+    const callout = object(
+      'callout-note',
+      'callout',
+      [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[3]!.time, price: 150 },
+      ],
+      { text },
+    )
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [callout],
+    })
+
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'strokeRect')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'fillRect')).toHaveLength(1)
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'fillText')
+        .map((call) => call.args[0]),
+    ).toEqual(['Resistance'])
+  })
+
+  it('previews a two-anchor Callout with a leader and placeholder box', () => {
+    const ctx = createFake2DContext()
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [],
+      preview: {
+        type: 'callout',
+        anchors: [
+          { time: bars[1]!.time, price: 100 },
+          { time: bars[3]!.time, price: 150 },
+        ],
+      },
+    })
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'strokeRect')).toHaveLength(1)
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'fillText')
+        .map((call) => call.args[0]),
+    ).toEqual(['Callout'])
+  })
+
+  it('renders a Price Label value, point marker and connector from one anchor', () => {
+    const ctx = createFake2DContext()
+    const label = object('price-label', 'priceLabel', [
+      { time: bars[2]!.time, price: 110 },
+    ])
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [label],
+      formatPriceLabel: () => '110.000',
+    })
+
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'arc')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'strokeRect')).toHaveLength(1)
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'fillText')
+        .map((call) => call.args[0]),
+    ).toEqual(['110.000'])
+  })
+
+  it('renders an automatic Price Note value and its optional note', () => {
+    const ctx = createFake2DContext()
+    const note = object(
+      'price-note',
+      'priceNote',
+      [
+        { time: bars[1]!.time, price: 110 },
+        { time: bars[3]!.time, price: 120 },
+      ],
+      { text: 'Resistance' },
+    )
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [note],
+      formatPriceLabel: () => '110.00',
+    })
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'fillText')
+        .map((call) => call.args[0]),
+    ).toEqual(['110.00', 'Resistance'])
+  })
+
+  it('renders only the automatic price for an empty Price Note', () => {
+    const ctx = createFake2DContext()
+    const note = object(
+      'price-note-empty',
+      'priceNote',
+      [
+        { time: bars[1]!.time, price: 110 },
+        { time: bars[3]!.time, price: 120 },
+      ],
+      { text: '' },
+    )
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [note],
+      formatPriceLabel: () => '110.00',
+    })
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'fillText')
+        .map((call) => call.args[0]),
+    ).toEqual(['110.00'])
+  })
+
+  it('renders an Arrow line shaft and filled head toward its second anchor', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[3]!.time, price: 115 },
+    ]
+    const points = anchors.map((anchor) =>
+      drawingAnchorToPoint(anchor, bars, viewport, geometry, scale)!,
+    )
+    const arrow = arrowLineGeometryFor(points[0]!, points[1]!)!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('arrow-line', 'arrowLine', anchors)],
+    })
+    const moves = ctx.calls.filter((call) => call.op === 'moveTo')
+    const lines = ctx.calls.filter((call) => call.op === 'lineTo')
+    expect(moves[0]!.args).toEqual([arrow.shaft[0].x, arrow.shaft[0].y])
+    expect(lines[0]!.args).toEqual([arrow.shaft[1].x, arrow.shaft[1].y])
+    expect(moves[1]!.args).toEqual([arrow.head[0].x, arrow.head[0].y])
+    expect(lines.slice(1, 3).map((call) => call.args)).toEqual([
+      [arrow.head[1].x, arrow.head[1].y],
+      [arrow.head[2].x, arrow.head[2].y],
+    ])
+    expect(ctx.calls.filter((call) => call.op === 'fill')).toHaveLength(1)
+  })
+
+  it.each([
+    ['solid', []],
+    ['dashed', [6, 4]],
+    ['dotted', [1, 3]],
+  ] as const)('renders Arrow line with the %s pattern', (lineStyle, dash) => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[3]!.time, price: 115 },
+    ]
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [
+        {
+          ...object('arrow-pattern', 'arrowLine', anchors),
+          style: { color: '#2962ff', lineWidth: 2, lineStyle },
+        },
+      ],
+    })
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'setLineDash')
+        .map((call) => call.args[0]),
+    ).toContainEqual([...dash])
+  })
+
+  it('applies a custom pattern to generic line paths such as Ray', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[3]!.time, price: 115 },
+    ]
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [
+        {
+          ...object('dashed-ray', 'ray', anchors),
+          style: { color: '#2962ff', lineWidth: 2, lineStyle: 'dashed' },
+        },
+      ],
+    })
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'setLineDash')
+        .map((call) => call.args[0]),
+    ).toContainEqual([6, 4])
+  })
+
+  it('previews an Arrow line with a dashed shaft and translucent head', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[3]!.time, price: 115 },
+    ]
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [],
+      preview: { type: 'arrowLine', anchors },
+    })
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'fill')).toHaveLength(1)
+    expect(
+      ctx.calls.some(
+        (call) =>
+          call.op === 'setLineDash' &&
+          Array.isArray(call.args[0]) &&
+          call.args[0].join(',') === '5,3',
+      ),
+    ).toBe(true)
+    expect(ctx.calls.filter((call) => call.op === 'clip')).toHaveLength(1)
+  })
+
+  it('renders every Polyline segment without closing the path', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[2]!.time, price: 115 },
+      { time: bars[4]!.time, price: 105 },
+    ]
+    const points = anchors.map((anchor) =>
+      drawingAnchorToPoint(anchor, bars, viewport, geometry, scale)!,
+    )
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('polyline', 'polyline', anchors)],
+    })
+    expect(
+      ctx.calls.filter((call) => call.op === 'moveTo').map((call) => call.args),
+    ).toEqual([
+      [points[0]!.x, points[0]!.y],
+      [points[1]!.x, points[1]!.y],
+    ])
+    expect(
+      ctx.calls.filter((call) => call.op === 'lineTo').map((call) => call.args),
+    ).toEqual([
+      [points[1]!.x, points[1]!.y],
+      [points[2]!.x, points[2]!.y],
+    ])
+    expect(ctx.calls.filter((call) => call.op === 'closePath')).toHaveLength(0)
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+  })
+
+  it('previews all confirmed Polyline segments plus the current endpoint', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[2]!.time, price: 115 },
+      { time: bars[4]!.time, price: 105 },
+    ]
+    const points = anchors.map((anchor) =>
+      drawingAnchorToPoint(anchor, bars, viewport, geometry, scale)!,
+    )
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [],
+      preview: { type: 'polyline', anchors },
+    })
+    expect(
+      ctx.calls.filter((call) => call.op === 'moveTo').map((call) => call.args),
+    ).toEqual([
+      [points[0]!.x, points[0]!.y],
+      [points[1]!.x, points[1]!.y],
+    ])
+    expect(
+      ctx.calls.some(
+        (call) =>
+          call.op === 'setLineDash' &&
+          Array.isArray(call.args[0]) &&
+          call.args[0].join(',') === '5,3',
+      ),
+    ).toBe(true)
+  })
+
+  it('renders a three-anchor Curve from its start through control to end', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[4]!.time, price: 100 },
+      { time: bars[2]!.time, price: 220 },
+    ]
+    const sampled = curvePointsFor(anchors, bars, viewport, geometry, scale)!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('curve', 'curve', anchors)],
+    })
+    expect(
+      ctx.calls.filter((call) => call.op === 'moveTo').map((call) => call.args),
+    ).toEqual([[sampled[0]!.x, sampled[0]!.y]])
+    expect(ctx.calls.filter((call) => call.op === 'lineTo')).toHaveLength(
+      sampled.length - 1,
+    )
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'fill')).toHaveLength(0)
+  })
+
+  it('previews a Curve as a dashed quadratic path after its control point', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[4]!.time, price: 100 },
+      { time: bars[2]!.time, price: 220 },
+    ]
+    const sampled = curvePointsFor(anchors, bars, viewport, geometry, scale)!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [],
+      preview: { type: 'curve', anchors },
+    })
+    expect(ctx.calls.filter((call) => call.op === 'lineTo')).toHaveLength(
+      sampled.length - 1,
+    )
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+    expect(
+      ctx.calls.some(
+        (call) =>
+          call.op === 'setLineDash' &&
+          Array.isArray(call.args[0]) &&
+          call.args[0].join(',') === '5,3',
+      ),
+    ).toBe(true)
+  })
+
+  it('renders two Double Curve paths with shared endpoints and no fill', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[4]!.time, price: 100 },
+      { time: bars[2]!.time, price: 115 },
+      { time: bars[2]!.time, price: 95 },
+    ]
+    const paths = doubleCurvePathsFor(anchors, bars, viewport, geometry, scale)!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('double-curve', 'doubleCurve', anchors)],
+    })
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(2)
+    expect(
+      ctx.calls.filter((call) => call.op === 'moveTo').map((call) => call.args),
+    ).toEqual([
+      [paths.first[0]!.x, paths.first[0]!.y],
+      [paths.second[0]!.x, paths.second[0]!.y],
+    ])
+    expect(ctx.calls.filter((call) => call.op === 'fill')).toHaveLength(0)
+  })
+
+  it('applies the selected pattern to both Double Curve paths', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[4]!.time, price: 100 },
+      { time: bars[2]!.time, price: 115 },
+      { time: bars[2]!.time, price: 95 },
+    ]
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [
+        {
+          ...object('double-curve-dotted', 'doubleCurve', anchors),
+          style: { color: '#2962ff', lineWidth: 2, lineStyle: 'dotted' },
+        },
+      ],
+    })
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(2)
+    expect(
+      ctx.calls
+        .filter((call) => call.op === 'setLineDash')
+        .map((call) => call.args[0]),
+    ).toContainEqual([1, 3])
+  })
+
+  it('previews both Double Curve paths with a dashed stroke after four anchors', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[4]!.time, price: 100 },
+      { time: bars[2]!.time, price: 115 },
+      { time: bars[2]!.time, price: 95 },
+    ]
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [],
+      preview: { type: 'doubleCurve', anchors },
+    })
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(2)
+    expect(
+      ctx.calls.some(
+        (call) =>
+          call.op === 'setLineDash' &&
+          Array.isArray(call.args[0]) &&
+          call.args[0].join(',') === '5,3',
+      ),
+    ).toBe(true)
   })
 
   it('renders a Horizontal Ray from its anchor to the right plot edge', () => {
@@ -557,7 +1028,10 @@ describe('drawing renderer', () => {
       scale,
       theme: lightTheme,
       objects: [
-        object('head-and-shoulders', 'headAndShouldersPattern', anchors),
+        {
+          ...object('head-and-shoulders', 'headAndShouldersPattern', anchors),
+          style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'dotted' },
+        },
       ],
     })
     expect(ctx.calls.filter((call) => call.op === 'closePath')).toHaveLength(0)
@@ -568,6 +1042,11 @@ describe('drawing renderer', () => {
         (call) => call.op === 'setLineDash' && String(call.args[0]) === '4,3',
       ),
     ).toBe(true)
+    expect(
+      ctx.calls.some(
+        (call) => call.op === 'setLineDash' && String(call.args[0]) === '1,3',
+      ),
+    ).toBe(false)
   })
 
   it('renders Elliott Impulse Wave segments and their 0–5 labels', () => {
@@ -1179,6 +1658,368 @@ describe('drawing renderer', () => {
     )
     expect(firstMove?.args[0]).toBeCloseTo(origin.x)
     expect(firstRay[1].x).toBe(geometry.plotX + geometry.plotWidth)
+  })
+
+  it('renders Fibonacci Arcs and labels their trend-line intersections', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[3]!.time, price: 200 },
+    ] as const
+    const arcGeometry = fibonacciArcsGeometryFor(
+      anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('fibonacci-arcs', 'fibonacciArcs', anchors)],
+    })
+    const labels = ctx.calls
+      .filter((call) => call.op === 'fillText')
+      .map((call) => String(call.args[0]))
+
+    expect(arcGeometry.arcs).toHaveLength(3)
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(4)
+    expect(labels).toHaveLength(3)
+    expect(labels.map((label) => label.split(' ')[0])).toEqual([
+      '38.20%',
+      '50.00%',
+      '61.80%',
+    ])
+  })
+
+  it('renders Gann Fan rays with calibrated angle and price labels', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[4]!.time, price: 120 },
+    ] as const
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('gann', 'gannFan', anchors)],
+    })
+    const paths = gannFanPathsFor(anchors, bars, viewport, geometry, scale)
+    const labels = ctx.calls
+      .filter((call) => call.op === 'fillText')
+      .map((call) => String(call.args[0]))
+
+    expect(paths).toHaveLength(9)
+    expect(paths.find((path) => path.angle === '1x1')?.price).toBeCloseTo(120)
+    expect(
+      paths.every(
+        (path) => path.segment[1].x === geometry.plotX + geometry.plotWidth,
+      ),
+    ).toBe(true)
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(9)
+    expect(labels).toHaveLength(9)
+    expect(labels[0]).toMatch(/^1x8 /)
+    expect(labels[4]).toMatch(/^1x1 /)
+    expect(labels[8]).toMatch(/^8x1 /)
+  })
+
+  it('renders Gann Fan rays when their anchors are panned offscreen', () => {
+    const ctx = createFake2DContext()
+    const pannedViewport = { ...viewport, rightOffset: 20 }
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[1]!.time, price: 101 },
+    ] as const
+    const paths = gannFanPathsFor(
+      anchors,
+      bars,
+      pannedViewport,
+      geometry,
+      scale,
+    )
+    drawDrawings(ctx, {
+      bars,
+      viewport: pannedViewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('panned-gann', 'gannFan', anchors)],
+    })
+
+    expect(paths).toHaveLength(9)
+    expect(paths[0]!.segment[0].x).toBeLessThan(geometry.plotX)
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(9)
+  })
+
+  it('renders Fibonacci Circles with eleven ratio and price labels', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[3]!.time, price: 200 },
+    ] as const
+    const circles = fibonacciCirclesGeometryFor(
+      anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('fibonacci-circles', 'fibonacciCircles', anchors)],
+    })
+    const labels = ctx.calls
+      .filter((call) => call.op === 'fillText')
+      .map((call) => String(call.args[0]))
+
+    expect(circles.circles).toHaveLength(11)
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(12)
+    expect(labels).toHaveLength(11)
+    expect(labels[0]).toMatch(/^23\.60% /)
+    expect(labels[5]).toMatch(/^100\.00% 200/)
+    expect(labels[10]).toMatch(/^461\.80% /)
+  })
+
+  it('renders the full Fibonacci Spiral curve', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[2]!.time, price: 140 },
+    ] as const
+    const spiral = fibonacciSpiralGeometryFor(
+      anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('fibonacci-spiral', 'fibonacciSpiral', anchors)],
+    })
+    expect(ctx.calls.filter((call) => call.op === 'lineTo')).toHaveLength(
+      spiral.points.length - 1,
+    )
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+  })
+
+  it('renders Fibonacci Wedge fill, boundaries, eleven levels and labels', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[3]!.time, price: 200 },
+    ] as const
+    const wedge = fibonacciWedgeGeometryFor(
+      anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('fibonacci-wedge', 'fibonacciWedge', anchors)],
+    })
+    const labels = ctx.calls
+      .filter((call) => call.op === 'fillText')
+      .map((call) => String(call.args[0]))
+
+    expect(wedge.levels).toHaveLength(11)
+    expect(wedge.boundaries).toHaveLength(2)
+    expect(wedge.fill).toHaveLength(26)
+    expect(ctx.calls.filter((call) => call.op === 'fill')).toHaveLength(1)
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(13)
+    expect(labels).toHaveLength(11)
+    expect(labels[0]).toMatch(/^23\.60% /)
+    expect(labels[5]).toMatch(/^100\.00% 200/)
+    expect(labels[10]).toMatch(/^461\.80% /)
+  })
+
+  it('renders a Brush as one continuous rounded polyline', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[1]!.time, price: 130 },
+      { time: bars[2]!.time, price: 110 },
+      { time: bars[4]!.time, price: 150 },
+    ] as const
+    const points = brushPathPointsFor(anchors, bars, viewport, geometry, scale)
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('brush', 'brush', anchors)],
+    })
+    expect(ctx.calls.filter((call) => call.op === 'lineTo')).toHaveLength(
+      points.length - 1,
+    )
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+  })
+
+  it('renders a Highlighter as one wide translucent Brush path', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[1]!.time, price: 130 },
+      { time: bars[2]!.time, price: 110 },
+    ] as const
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('highlighter', 'highlighter', anchors)],
+    })
+    const stroke = ctx.calls.find((call) => call.op === 'stroke')
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(1)
+    expect(stroke?.style.lineWidth).toBe(8)
+    expect(stroke?.style.globalAlpha).toBe(0.35)
+  })
+
+  it('renders a Gann Box grid with price/time labels and clips offscreen corners', () => {
+    const visibleContext = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[4]!.time, price: 120 },
+    ] as const
+    const visibleBox = gannBoxGeometryFor(
+      anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )
+    drawDrawings(visibleContext, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('gann-box', 'gannBox', anchors)],
+    })
+    const pannedViewport = { ...viewport, rightOffset: 20 }
+    const offscreenAnchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: 1_500_000, price: 140 },
+    ] as const
+    const offscreenBox = gannBoxGeometryFor(
+      offscreenAnchors,
+      bars,
+      pannedViewport,
+      geometry,
+      scale,
+    )
+    const offscreenContext = createFake2DContext()
+    drawDrawings(offscreenContext, {
+      bars,
+      viewport: pannedViewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('offscreen-gann-box', 'gannBox', offscreenAnchors)],
+    })
+
+    expect(visibleBox?.priceLevels).toHaveLength(9)
+    expect(visibleBox?.timeLevels).toHaveLength(9)
+    expect(
+      visibleContext.calls.filter((call) => call.op === 'stroke'),
+    ).toHaveLength(18)
+    expect(
+      visibleContext.calls.filter((call) => call.op === 'fillText'),
+    ).toHaveLength(18)
+    expect(offscreenBox?.rectangle[0].x).toBeLessThan(geometry.plotX)
+    expect(offscreenBox?.rectangle[1].x).toBeGreaterThan(
+      geometry.plotX + geometry.plotWidth,
+    )
+    expect(
+      offscreenContext.calls.filter((call) => call.op === 'stroke'),
+    ).toHaveLength(18)
+  })
+
+  it('renders Fibonacci Channel levels and labels through the visible right edge', () => {
+    const ctx = createFake2DContext()
+    const anchors = [
+      { time: bars[1]!.time, price: 100 },
+      { time: bars[4]!.time, price: 120 },
+      { time: bars[2]!.time, price: 115 },
+    ] as const
+    drawDrawings(ctx, {
+      bars,
+      viewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('channel', 'fibonacciChannel', anchors)],
+    })
+    const paths = fibonacciChannelPathsFor(
+      anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )
+    const labels = ctx.calls
+      .filter((call) => call.op === 'fillText')
+      .map((call) => String(call.args[0]))
+
+    expect(paths).toHaveLength(9)
+    expect(
+      paths.every(
+        (path) => path.segment[1].x === geometry.plotX + geometry.plotWidth,
+      ),
+    ).toBe(true)
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(9)
+    expect(labels).toHaveLength(9)
+    expect(labels[0]).toMatch(/^0\.00% /)
+    expect(labels[6]).toMatch(/^100\.00% /)
+  })
+
+  it('keeps Fibonacci Channel projections visible after all anchors pan left', () => {
+    const ctx = createFake2DContext()
+    const pannedViewport = { ...viewport, rightOffset: 20 }
+    const anchors = [
+      { time: bars[0]!.time, price: 100 },
+      { time: bars[1]!.time, price: 101 },
+      { time: bars[2]!.time, price: 106 },
+    ] as const
+    const paths = fibonacciChannelPathsFor(
+      anchors,
+      bars,
+      pannedViewport,
+      geometry,
+      scale,
+    )
+    expect(paths).toHaveLength(9)
+    expect(paths[0]!.segment[0].x).toBeLessThan(geometry.plotX)
+    drawDrawings(ctx, {
+      bars,
+      viewport: pannedViewport,
+      geometry,
+      scale,
+      theme: lightTheme,
+      objects: [object('panned-channel', 'fibonacciChannel', anchors)],
+    })
+    expect(ctx.calls.filter((call) => call.op === 'stroke')).toHaveLength(9)
   })
 
   it('renders Fibonacci Time Zones by bar slot and clips future guides', () => {

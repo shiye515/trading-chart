@@ -3,8 +3,16 @@ import type { ThemeVariables } from '../theme.js'
 import type { DrawingTool } from '../drawings/types.js'
 import {
   ArrowMarkerIcon,
+  ArrowLineIcon,
   AnchoredVwapIcon,
   AnnotationIcon,
+  BrushIcon,
+  HighlighterIcon,
+  CalloutIcon,
+  CurveIcon,
+  DoubleCurveIcon,
+  PriceLabelIcon,
+  PriceNoteIcon,
   CircleMarkerIcon,
   CrossLineIcon,
   DatePriceRangeIcon,
@@ -12,12 +20,14 @@ import {
   EmojiIcon,
   EllipseIcon,
   FlagMarkerIcon,
+  GannBoxIcon,
   HorizontalLineIcon,
   HorizontalRayIcon,
   LongPositionIcon,
   MeasureIcon,
   PredictionIcon,
   ParallelChannelIcon,
+  PolylineIcon,
   PatternsIcon,
   RayIcon,
   ShapesIcon,
@@ -38,6 +48,10 @@ const TOOLS: Record<
 > = {
   lines: [
     { id: 'trendLine', name: 'Trend line' },
+    { id: 'arrowLine', name: 'Arrow line' },
+    { id: 'polyline', name: 'Polyline' },
+    { id: 'curve', name: 'Curve' },
+    { id: 'doubleCurve', name: 'Double Curve' },
     { id: 'horizontalLine', name: 'Horizontal line' },
     { id: 'horizontalRay', name: 'Horizontal Ray' },
     { id: 'verticalLine', name: 'Vertical line' },
@@ -49,9 +63,17 @@ const TOOLS: Record<
     { id: 'rectangle', name: 'Rectangle' },
     { id: 'ellipse', name: 'Ellipse' },
     { id: 'parallelChannel', name: 'Parallel Channel' },
+    { id: 'gannBox', name: 'Gann Box' },
     { id: 'pitchfork', name: "Andrews' Pitchfork" },
   ],
-  annotations: [{ id: 'text', name: 'Text' }],
+  annotations: [
+    { id: 'text', name: 'Text' },
+    { id: 'brush', name: 'Brush' },
+    { id: 'highlighter', name: 'Highlighter' },
+    { id: 'callout', name: 'Callout' },
+    { id: 'priceLabel', name: 'Price Label' },
+    { id: 'priceNote', name: 'Price Note' },
+  ],
   icons: [
     { id: 'starMarker', name: 'Star' },
     { id: 'flagMarker', name: 'Flag' },
@@ -80,6 +102,10 @@ const Icon = ({ tool }: { tool: DrawingTool }): ReactElement => {
   if (tool === 'flagMarker') return <FlagMarkerIcon />
   if (tool === 'circleMarker') return <CircleMarkerIcon />
   if (tool === 'arrowMarker') return <ArrowMarkerIcon />
+  if (tool === 'arrowLine') return <ArrowLineIcon />
+  if (tool === 'polyline') return <PolylineIcon />
+  if (tool === 'curve') return <CurveIcon />
+  if (tool === 'doubleCurve') return <DoubleCurveIcon />
   if (tool === 'priceRange') return <MeasureIcon />
   if (tool === 'datePriceRange') return <DatePriceRangeIcon />
   if (tool === 'anchoredVwap') return <AnchoredVwapIcon />
@@ -87,6 +113,11 @@ const Icon = ({ tool }: { tool: DrawingTool }): ReactElement => {
   if (tool === 'longPosition') return <LongPositionIcon />
   if (tool === 'shortPosition') return <ShortPositionIcon />
   if (tool === 'text') return <AnnotationIcon />
+  if (tool === 'brush') return <BrushIcon />
+  if (tool === 'highlighter') return <HighlighterIcon />
+  if (tool === 'callout') return <CalloutIcon />
+  if (tool === 'priceLabel') return <PriceLabelIcon />
+  if (tool === 'priceNote') return <PriceNoteIcon />
   if (tool === 'horizontalLine') return <HorizontalLineIcon />
   if (tool === 'horizontalRay') return <HorizontalRayIcon />
   if (tool === 'verticalLine') return <VerticalLineIcon />
@@ -96,6 +127,7 @@ const Icon = ({ tool }: { tool: DrawingTool }): ReactElement => {
   if (tool === 'rectangle') return <ShapesIcon />
   if (tool === 'ellipse') return <EllipseIcon />
   if (tool === 'parallelChannel') return <ParallelChannelIcon />
+  if (tool === 'gannBox') return <GannBoxIcon />
   if (tool === 'pitchfork') return <ParallelChannelIcon />
   if (
     tool === 'trianglePattern' ||

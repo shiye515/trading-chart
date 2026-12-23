@@ -4,12 +4,17 @@ export type PositionDrawingType = 'longPosition' | 'shortPosition'
 
 export type DrawingType =
   | 'trendLine'
+  | 'arrowLine'
+  | 'polyline'
+  | 'curve'
+  | 'doubleCurve'
   | 'horizontalLine'
   | 'horizontalRay'
   | 'verticalLine'
   | 'crossLine'
   | 'extendedLine'
   | 'parallelChannel'
+  | 'gannBox'
   | 'pitchfork'
   | 'trianglePattern'
   | 'headAndShouldersPattern'
@@ -21,6 +26,17 @@ export type DrawingType =
   | 'rectangle'
   | 'ellipse'
   | 'fibonacciFan'
+  | 'fibonacciArcs'
+  | 'fibonacciCircles'
+  | 'fibonacciSpiral'
+  | 'fibonacciWedge'
+  | 'brush'
+  | 'highlighter'
+  | 'callout'
+  | 'priceLabel'
+  | 'priceNote'
+  | 'gannFan'
+  | 'fibonacciChannel'
   | 'fibonacciTimeZones'
   | 'fibonacciRetracement'
   | 'text'
@@ -31,6 +47,41 @@ export type DrawingType =
   | PositionDrawingType
   | IconMarkerType
 export type DrawingTool = 'cursor' | 'measure' | 'zoomIn' | DrawingType
+export type DrawingMagnetMode = 'off' | 'weak' | 'strong'
+
+export type DrawingLinePattern = 'solid' | 'dashed' | 'dotted'
+export type LineStyleDrawingType = Extract<
+  DrawingType,
+  | 'trendLine'
+  | 'arrowLine'
+  | 'polyline'
+  | 'curve'
+  | 'doubleCurve'
+  | 'horizontalLine'
+  | 'horizontalRay'
+  | 'verticalLine'
+  | 'crossLine'
+  | 'extendedLine'
+  | 'ray'
+>
+
+export function isLineStyleDrawingType(
+  type: string,
+): type is LineStyleDrawingType {
+  return (
+    type === 'trendLine' ||
+    type === 'arrowLine' ||
+    type === 'polyline' ||
+    type === 'curve' ||
+    type === 'doubleCurve' ||
+    type === 'horizontalLine' ||
+    type === 'horizontalRay' ||
+    type === 'verticalLine' ||
+    type === 'crossLine' ||
+    type === 'extendedLine' ||
+    type === 'ray'
+  )
+}
 
 export function isPositionDrawingType(
   type: string,
@@ -56,6 +107,7 @@ export interface DrawingAnchor {
 export interface DrawingStyle {
   color: string
   lineWidth: number
+  lineStyle?: DrawingLinePattern
 }
 
 /** Per-level settings owned by one Fibonacci retracement object. */
@@ -83,7 +135,7 @@ export interface DrawingState {
   selectedId: string | null
   tool: DrawingTool
   stayInDrawingMode: boolean
-  magnet: boolean
+  magnetMode: DrawingMagnetMode
   lockAll: boolean
   hideAll: boolean
 }

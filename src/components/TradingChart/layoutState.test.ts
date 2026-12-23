@@ -6,6 +6,7 @@ import {
 import type { DrawingObject } from './drawings/types.js'
 import type { IndicatorConfig } from './indicators/types.js'
 import {
+  LAYOUT_SCHEMA_VERSION,
   LayoutStateError,
   parseLayoutState,
   serializeLayoutState,
@@ -36,7 +37,7 @@ const drawings: DrawingObject[] = [
       { time: 1_000, price: 12.5 },
       { time: 2_000, price: 20.25 },
     ],
-    style: { color: '#2962ff', lineWidth: 2 },
+    style: { color: '#2962ff', lineWidth: 2, lineStyle: 'solid' },
     locked: true,
     hidden: false,
   },
@@ -120,7 +121,7 @@ const verticalLineDrawing: DrawingObject = {
   id: 'vertical-line-1',
   type: 'verticalLine',
   anchors: [{ time: 34_000, price: 107.5 }],
-  style: { color: '#2962ff', lineWidth: 1.5 },
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
   locked: false,
   hidden: false,
 }
@@ -129,7 +130,7 @@ const horizontalRayDrawing: DrawingObject = {
   id: 'horizontal-ray-1',
   type: 'horizontalRay',
   anchors: [{ time: 34_000, price: 107.5 }],
-  style: { color: '#2962ff', lineWidth: 1.5 },
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
   locked: false,
   hidden: false,
 }
@@ -138,7 +139,7 @@ const crossLineDrawing: DrawingObject = {
   id: 'cross-line-1',
   type: 'crossLine',
   anchors: [{ time: 40_000, price: 105.25 }],
-  style: { color: '#2962ff', lineWidth: 1.5 },
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
   locked: false,
   hidden: false,
 }
@@ -150,7 +151,7 @@ const extendedLineDrawing: DrawingObject = {
     { time: 45_000, price: 98 },
     { time: 150_000, price: 115 },
   ],
-  style: { color: '#2962ff', lineWidth: 1.5 },
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
   locked: false,
   hidden: false,
 }
@@ -265,6 +266,199 @@ const fibonacciExtensionDrawing: DrawingObject = {
   hidden: false,
 }
 
+const fibonacciChannelDrawing: DrawingObject = {
+  id: 'fibonacci-channel-1',
+  type: 'fibonacciChannel',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 120 },
+    { time: 60_000, price: 115 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const gannFanDrawing: DrawingObject = {
+  id: 'gann-fan-1',
+  type: 'gannFan',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 140 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const gannBoxDrawing: DrawingObject = {
+  id: 'gann-box-1',
+  type: 'gannBox',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 140 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const fibonacciArcsDrawing: DrawingObject = {
+  id: 'fibonacci-arcs-1',
+  type: 'fibonacciArcs',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 140 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const fibonacciCirclesDrawing: DrawingObject = {
+  id: 'fibonacci-circles-1',
+  type: 'fibonacciCircles',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 140 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const fibonacciSpiralDrawing: DrawingObject = {
+  id: 'fibonacci-spiral-1',
+  type: 'fibonacciSpiral',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 140 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const fibonacciWedgeDrawing: DrawingObject = {
+  id: 'fibonacci-wedge-1',
+  type: 'fibonacciWedge',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 140 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const brushDrawing: DrawingObject = {
+  id: 'brush-1',
+  type: 'brush',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 50_000, price: 120 },
+    { time: 70_000, price: 110 },
+    { time: 90_000, price: 140 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const highlighterDrawing: DrawingObject = {
+  ...brushDrawing,
+  id: 'highlighter-1',
+  type: 'highlighter',
+  style: { color: '#fbc02d', lineWidth: 8 },
+}
+
+const calloutDrawing: DrawingObject = {
+  id: 'callout-1',
+  type: 'callout',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 125 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  text: 'Resistance',
+  locked: false,
+  hidden: false,
+}
+
+const priceLabelDrawing: DrawingObject = {
+  id: 'price-label-1',
+  type: 'priceLabel',
+  anchors: [{ time: 50_000, price: 123.45 }],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  locked: false,
+  hidden: false,
+}
+
+const priceNoteDrawing: DrawingObject = {
+  id: 'price-note-1',
+  type: 'priceNote',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 125 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5 },
+  text: '',
+  locked: false,
+  hidden: false,
+}
+
+const arrowLineDrawing: DrawingObject = {
+  id: 'arrow-line-1',
+  type: 'arrowLine',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 125 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
+  locked: false,
+  hidden: false,
+}
+
+const polylineDrawing: DrawingObject = {
+  id: 'polyline-1',
+  type: 'polyline',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 60_000, price: 125 },
+    { time: 90_000, price: 110 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
+  locked: false,
+  hidden: false,
+}
+
+const curveDrawing: DrawingObject = {
+  id: 'curve-1',
+  type: 'curve',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 100 },
+    { time: 60_000, price: 120 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
+  locked: false,
+  hidden: false,
+}
+
+const doubleCurveDrawing: DrawingObject = {
+  id: 'double-curve-1',
+  type: 'doubleCurve',
+  anchors: [
+    { time: 30_000, price: 100 },
+    { time: 90_000, price: 100 },
+    { time: 60_000, price: 120 },
+    { time: 60_000, price: 80 },
+  ],
+  style: { color: '#2962ff', lineWidth: 1.5, lineStyle: 'solid' },
+  locked: false,
+  hidden: false,
+}
+
 const positionDrawings: DrawingObject[] = ['longPosition', 'shortPosition'].map(
   (type, index) => ({
     id: `${type}-1`,
@@ -317,10 +511,169 @@ describe('layoutState', () => {
   it('round-trips versioned chart settings, indicators and drawings', () => {
     const encoded = serializeLayoutState(layout)
     const decoded = parseLayoutState(encoded)
-    expect(decoded).toEqual({ schemaVersion: 1, ...layout })
+    expect(decoded).toEqual({
+      schemaVersion: 1,
+      ...layout,
+      magnetMode: 'off',
+      stayInDrawingMode: false,
+      lockAll: false,
+      hideAll: false,
+    })
     expect(decoded).not.toBe(layout)
     expect(decoded.indicators).not.toBe(indicators)
     expect(decoded.drawings).not.toBe(drawings)
+  })
+
+  it('round-trips all Magnet modes and defaults legacy layouts to Off', () => {
+    for (const magnetMode of ['off', 'weak', 'strong'] as const) {
+      expect(
+        parseLayoutState(serializeLayoutState({ ...layout, magnetMode }))
+          .magnetMode,
+      ).toBe(magnetMode)
+    }
+
+    const legacy = JSON.parse(serializeLayoutState(layout)) as Record<
+      string,
+      unknown
+    >
+    delete legacy.magnetMode
+    expect(parseLayoutState(JSON.stringify(legacy)).magnetMode).toBe('off')
+    expect(LAYOUT_SCHEMA_VERSION).toBe(1)
+  })
+
+  it('rejects unsupported Magnet mode values', () => {
+    const invalid = JSON.parse(serializeLayoutState(layout)) as Record<
+      string,
+      unknown
+    >
+    invalid.magnetMode = 'extra-strong'
+    expect(() => parseLayoutState(JSON.stringify(invalid))).toThrow(
+      'invalid Magnet mode',
+    )
+  })
+
+  it('round-trips Stay in drawing mode and defaults legacy layouts to false', () => {
+    for (const stayInDrawingMode of [false, true]) {
+      expect(
+        parseLayoutState(serializeLayoutState({ ...layout, stayInDrawingMode }))
+          .stayInDrawingMode,
+      ).toBe(stayInDrawingMode)
+    }
+
+    const legacy = JSON.parse(serializeLayoutState(layout)) as Record<
+      string,
+      unknown
+    >
+    delete legacy.stayInDrawingMode
+    expect(parseLayoutState(JSON.stringify(legacy)).stayInDrawingMode).toBe(
+      false,
+    )
+    expect(LAYOUT_SCHEMA_VERSION).toBe(1)
+  })
+
+  it('rejects invalid Stay in drawing mode values', () => {
+    const invalid = JSON.parse(serializeLayoutState(layout)) as Record<
+      string,
+      unknown
+    >
+    invalid.stayInDrawingMode = 'true'
+    expect(() => parseLayoutState(JSON.stringify(invalid))).toThrow(
+      'invalid Stay in drawing mode value',
+    )
+  })
+
+  it('round-trips global Lock all and Hide all modes and defaults legacy layouts to false', () => {
+    for (const [lockAll, hideAll] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ] as const) {
+      const decoded = parseLayoutState(
+        serializeLayoutState({ ...layout, lockAll, hideAll }),
+      )
+      expect(decoded.lockAll).toBe(lockAll)
+      expect(decoded.hideAll).toBe(hideAll)
+    }
+
+    const legacy = JSON.parse(serializeLayoutState(layout)) as Record<
+      string,
+      unknown
+    >
+    delete legacy.lockAll
+    delete legacy.hideAll
+    const decodedLegacy = parseLayoutState(JSON.stringify(legacy))
+    expect(decodedLegacy.lockAll).toBe(false)
+    expect(decodedLegacy.hideAll).toBe(false)
+    expect(LAYOUT_SCHEMA_VERSION).toBe(1)
+  })
+
+  it('rejects invalid global Lock all and Hide all values', () => {
+    const invalidLock = JSON.parse(serializeLayoutState(layout)) as Record<
+      string,
+      unknown
+    >
+    invalidLock.lockAll = 'true'
+    expect(() => parseLayoutState(JSON.stringify(invalidLock))).toThrow(
+      'invalid global drawing mode values',
+    )
+
+    const invalidHide = JSON.parse(serializeLayoutState(layout)) as Record<
+      string,
+      unknown
+    >
+    invalidHide.hideAll = 1
+    expect(() => parseLayoutState(JSON.stringify(invalidHide))).toThrow(
+      'invalid global drawing mode values',
+    )
+  })
+
+  it('round-trips per-line-tool defaults and treats legacy or empty maps as no overrides', () => {
+    const defaults = {
+      trendLine: {
+        color: '#123456',
+        lineWidth: 2.5,
+        lineStyle: 'dashed' as const,
+      },
+      ray: { color: '#abcdef', lineWidth: 1, lineStyle: 'dotted' as const },
+    }
+    const encoded = serializeLayoutState({
+      ...layout,
+      drawingStyleDefaults: defaults,
+    })
+    const decoded = parseLayoutState(encoded)
+    expect(decoded.schemaVersion).toBe(LAYOUT_SCHEMA_VERSION)
+    expect(decoded.drawingStyleDefaults).toEqual(defaults)
+
+    const empty = JSON.parse(
+      serializeLayoutState({ ...layout, drawingStyleDefaults: {} }),
+    ) as Record<string, unknown>
+    expect(empty).not.toHaveProperty('drawingStyleDefaults')
+    expect(
+      parseLayoutState(JSON.stringify({ schemaVersion: 1, ...layout }))
+        .drawingStyleDefaults,
+    ).toBeUndefined()
+  })
+
+  it('rejects unsupported drawing default keys and malformed styles', () => {
+    const invalidKey = {
+      ...layout,
+      drawingStyleDefaults: {
+        brush: { color: '#123456', lineWidth: 1, lineStyle: 'solid' },
+      },
+    }
+    expect(() => serializeLayoutState(invalidKey as never)).toThrow(
+      'invalid drawing style defaults',
+    )
+    const invalidStyle = {
+      ...layout,
+      drawingStyleDefaults: {
+        trendLine: { color: '#123456', lineWidth: 0, lineStyle: 'solid' },
+      },
+    }
+    expect(() => serializeLayoutState(invalidStyle as never)).toThrow(
+      'invalid drawing style defaults',
+    )
   })
 
   it('keeps price-pane volume visibility independent and defaults legacy layouts to shown', () => {
@@ -410,6 +763,196 @@ describe('layoutState', () => {
       }),
     )
     expect(decoded.drawings.slice(-4)).toEqual(iconMarkerDrawings)
+  })
+
+  it('round-trips Fibonacci Channel anchors and state', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, fibonacciChannelDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(fibonacciChannelDrawing)
+  })
+
+  it('round-trips Gann Fan anchors and state', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, gannFanDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(gannFanDrawing)
+  })
+
+  it('round-trips Gann Box anchors and state', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, gannBoxDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(gannBoxDrawing)
+  })
+
+  it('round-trips Fibonacci Arcs anchors and state', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, fibonacciArcsDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(fibonacciArcsDrawing)
+  })
+
+  it('round-trips Fibonacci Circles anchors and state', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, fibonacciCirclesDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(fibonacciCirclesDrawing)
+  })
+
+  it('round-trips Fibonacci Spiral anchors and state', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, fibonacciSpiralDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(fibonacciSpiralDrawing)
+  })
+
+  it('round-trips Fibonacci Wedge anchors and state', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, fibonacciWedgeDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(fibonacciWedgeDrawing)
+  })
+
+  it('round-trips a Brush with a variable number of path samples', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, brushDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(brushDrawing)
+  })
+
+  it('round-trips a Highlighter with a variable number of path samples', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, highlighterDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(highlighterDrawing)
+  })
+
+  it('round-trips Callout text and both anchors', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, calloutDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(calloutDrawing)
+  })
+
+  it('round-trips a one-anchor Price Label without storing derived text', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, priceLabelDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(priceLabelDrawing)
+  })
+
+  it('round-trips Price Note anchors with empty or custom note text', () => {
+    for (const text of ['', 'Resistance']) {
+      const drawing = { ...priceNoteDrawing, text }
+      const decoded = parseLayoutState(
+        serializeLayoutState({
+          ...layout,
+          drawings: [...drawings, drawing],
+        }),
+      )
+      expect(decoded.drawings.at(-1)).toEqual(drawing)
+    }
+  })
+
+  it('round-trips both Arrow line anchors and drawing style', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, arrowLineDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(arrowLineDrawing)
+  })
+
+  it('round-trips all supported line patterns and defaults legacy layouts to solid', () => {
+    for (const lineStyle of ['solid', 'dashed', 'dotted'] as const) {
+      const drawing = {
+        ...arrowLineDrawing,
+        style: { ...arrowLineDrawing.style, lineStyle },
+      }
+      const decoded = parseLayoutState(
+        serializeLayoutState({ ...layout, drawings: [...drawings, drawing] }),
+      )
+      expect(decoded.drawings.at(-1)).toEqual(drawing)
+    }
+    const legacy = JSON.parse(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, arrowLineDrawing],
+      }),
+    ) as { drawings: Array<{ style: Record<string, unknown> }> }
+    delete legacy.drawings.at(-1)!.style.lineStyle
+    expect(
+      parseLayoutState(JSON.stringify(legacy)).drawings.at(-1)?.style,
+    ).toEqual({
+      color: arrowLineDrawing.style.color,
+      lineWidth: arrowLineDrawing.style.lineWidth,
+      lineStyle: 'solid',
+    })
+  })
+
+  it('round-trips variable-count Polyline vertices in order', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, polylineDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(polylineDrawing)
+  })
+
+  it('round-trips Curve start, end and control anchors in order', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, curveDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(curveDrawing)
+  })
+
+  it('round-trips all four Double Curve anchors in order', () => {
+    const decoded = parseLayoutState(
+      serializeLayoutState({
+        ...layout,
+        drawings: [...drawings, doubleCurveDrawing],
+      }),
+    )
+    expect(decoded.drawings.at(-1)).toEqual(doubleCurveDrawing)
   })
 
   it('round-trips a two-anchor Price range drawing', () => {
@@ -707,6 +1250,55 @@ describe('layoutState', () => {
     expect(() => parseLayoutState(JSON.stringify(invalidDrawing))).toThrow(
       'wrong number of drawing anchors',
     )
+    expect(() =>
+      serializeLayoutState({
+        ...layout,
+        drawings: [
+          { ...polylineDrawing, anchors: [polylineDrawing.anchors[0]!] },
+        ],
+      }),
+    ).toThrow('wrong number of drawing anchors')
+    expect(() =>
+      serializeLayoutState({
+        ...layout,
+        drawings: [
+          {
+            ...polylineDrawing,
+            anchors: [polylineDrawing.anchors[0]!, polylineDrawing.anchors[0]!],
+          },
+        ],
+      }),
+    ).toThrow('fewer than two distinct vertices')
+    expect(() =>
+      serializeLayoutState({
+        ...layout,
+        drawings: [
+          { ...curveDrawing, anchors: curveDrawing.anchors.slice(0, 2) },
+        ],
+      }),
+    ).toThrow('wrong number of drawing anchors')
+    expect(() =>
+      serializeLayoutState({
+        ...layout,
+        drawings: [
+          {
+            ...doubleCurveDrawing,
+            anchors: doubleCurveDrawing.anchors.slice(0, 3),
+          },
+        ],
+      }),
+    ).toThrow('wrong number of drawing anchors')
+    expect(() =>
+      serializeLayoutState({
+        ...layout,
+        drawings: [
+          {
+            ...arrowLineDrawing,
+            style: { ...arrowLineDrawing.style, lineStyle: 'dashy' as never },
+          },
+        ],
+      }),
+    ).toThrow('invalid drawing object')
 
     expect(() =>
       serializeLayoutState({

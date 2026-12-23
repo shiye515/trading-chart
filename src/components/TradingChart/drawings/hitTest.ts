@@ -1,4 +1,5 @@
 import type { Bar, ViewportState } from '../model.js'
+import { formatValue } from '../format.js'
 import type { ChartGeometry } from '../renderer.js'
 import { barCentreX, type PriceScale } from '../scale.js'
 import { drawingAnchorToPoint } from './coordinates.js'
@@ -17,6 +18,20 @@ import {
   FIBONACCI_EXTENSION_RATIOS,
 } from './fibonacciExtension.js'
 import { fibonacciFanPathsFor } from './fibonacciFan.js'
+import { fibonacciArcsGeometryFor } from './fibonacciArcs.js'
+import { fibonacciCirclesGeometryFor } from './fibonacciCircles.js'
+import { fibonacciSpiralGeometryFor } from './fibonacciSpiral.js'
+import { fibonacciWedgeGeometryFor } from './fibonacciWedge.js'
+import { brushPathPointsFor } from './brush.js'
+import { arrowLineGeometryFor } from './arrowLine.js'
+import { polylineSegmentsFor } from './polyline.js'
+import { quadraticCurvePointsFor } from './curve.js'
+import { calloutGeometryFor } from './callout.js'
+import { priceLabelGeometryFor } from './priceLabel.js'
+import { priceNoteTextFor } from './priceNote.js'
+import { gannFanPathsFor } from './gannFan.js'
+import { gannBoxGeometryFor } from './gannBox.js'
+import { fibonacciChannelPathsFor } from './fibonacciChannel.js'
 import { fibonacciTimeZoneIndices } from './fibonacciTimeZones.js'
 import {
   parallelChannelContains,
@@ -47,6 +62,7 @@ export function hitTestDrawing(
   scale: PriceScale,
   tolerance = 8,
   hideAll = false,
+  formatPriceLabel?: (price: number) => string,
 ): DrawingHit | null {
   if (
     hideAll ||
@@ -59,6 +75,7 @@ export function hitTestDrawing(
   const visible = objects.filter((object) => !object.hidden)
   for (let index = visible.length - 1; index >= 0; index--) {
     const object = visible[index]!
+    if (object.type === 'brush' || object.type === 'highlighter') continue
     const points = object.anchors.map((anchor) =>
       drawingAnchorToPoint(anchor, bars, viewport, geometry, scale),
     )
@@ -84,7 +101,100 @@ export function hitTestDrawing(
         drawingAnchorToPoint(anchor, bars, viewport, geometry, scale),
       )
       .filter((p): p is Point => p !== null)
-    if (!points.length) continue
+    if (
+      !points.length &&
+      object.type !== 'fibonacciChannel' &&
+      object.type !== 'fibonacciArcs' &&
+      object.type !== 'fibonacciCircles' &&
+      object.type !== 'fibonacciSpiral' &&
+      object.type !== 'fibonacciWedge' &&
+      object.type !== 'brush' &&
+      object.type !== 'highlighter' &&
+      object.type !== 'callout' &&
+      object.type !== 'gannFan' &&
+      object.type !== 'gannBox'
+    )
+      continue
+    if (object.type === 'priceLabel') {
+      const anchor = object.anchors[0]
+      const point = points[0]
+      if (!anchor || !point) continue
+      const value = scale.labelValue(anchor.price)
+      const labelText =
+        formatPriceLabel?.(anchor.price) ??
+        `${formatValue(value)}${scale.mode === 'percent' ? '%' : ''}`
+      const label = priceLabelGeometryFor(point, labelText, geometry)
+      if (
+        label &&
+        (textAnnotationContains(
+          x,
+          y,
+          { x: label.box.x, y: label.box.y },
+          label.textLayout,
+        ) ||
+          distance(x, y, label.anchor.x, label.anchor.y) <= tolerance ||
+          segmentDistance(x, y, label.connector[0], label.connector[1]) <=
+            tolerance)
+      )
+        return { objectId: object.id, anchorIndex: null }
+      continue
+    }
+    if (object.type === 'priceNote') {
+      const target = object.anchors[0]
+      if (!target) continue
+      const price =
+        formatPriceLabel?.(target.price) ??
+        `${formatValue(scale.labelValue(target.price))}${scale.mode === 'percent' ? '%' : ''}`
+      const text = priceNoteTextFor(price, object.text ?? '')
+      const priceNote = calloutGeometryFor(
+        object.anchors,
+        text,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (
+        priceNote &&
+        (textAnnotationContains(
+          x,
+          y,
+          { x: priceNote.box.x, y: priceNote.box.y },
+          priceNote.textLayout,
+        ) ||
+          segmentDistance(
+            x,
+            y,
+            priceNote.connector[0],
+            priceNote.connector[1],
+          ) <= tolerance)
+      )
+        return { objectId: object.id, anchorIndex: null }
+      continue
+    }
+    if (object.type === 'callout') {
+      const callout = calloutGeometryFor(
+        object.anchors,
+        object.text ?? '',
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (
+        callout &&
+        (textAnnotationContains(
+          x,
+          y,
+          { x: callout.box.x, y: callout.box.y },
+          callout.textLayout,
+        ) ||
+          segmentDistance(x, y, callout.connector[0], callout.connector[1]) <=
+            tolerance)
+      )
+        return { objectId: object.id, anchorIndex: null }
+      continue
+    }
     if (object.type === 'text') {
       if (
         textAnnotationContains(
@@ -163,6 +273,25 @@ export function hitTestDrawing(
       if (inBand || onLine) return { objectId: object.id, anchorIndex: null }
       continue
     }
+    if (object.type === 'gannBox') {
+      const box = gannBoxGeometryFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (!box) continue
+      const onGrid = [
+        ...box.priceLevels.map(({ segment }) => segment),
+        ...box.timeLevels.map(({ segment }) => segment),
+      ].some(
+        ([first, second]) => segmentDistance(x, y, first, second) <= tolerance,
+      )
+      if (parallelChannelContains(x, y, box.rectangle) || onGrid)
+        return { objectId: object.id, anchorIndex: null }
+      continue
+    }
     if (object.type === 'fibonacciTimeZones') {
       const zones = fibonacciTimeZoneIndices(object.anchors, bars)
       const hit = zones.some((zone) => {
@@ -193,6 +322,182 @@ export function hitTestDrawing(
     }
     if (object.type === 'fibonacciFan') {
       const paths = fibonacciFanPathsFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      const candidate = Math.min(
+        ...paths.map(({ segment }) =>
+          segmentDistance(x, y, segment[0], segment[1]),
+        ),
+      )
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'fibonacciArcs') {
+      const arcs = fibonacciArcsGeometryFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (!arcs) continue
+      const distances = [
+        segmentDistance(x, y, arcs.baseline[0], arcs.baseline[1]),
+        ...arcs.arcs.flatMap((arc) =>
+          arc.points
+            .slice(1)
+            .map((point, index) =>
+              segmentDistance(x, y, arc.points[index]!, point),
+            ),
+        ),
+      ]
+      const candidate = Math.min(...distances)
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'fibonacciCircles') {
+      const circles = fibonacciCirclesGeometryFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (!circles) continue
+      const distances = [
+        segmentDistance(x, y, circles.baseline[0], circles.baseline[1]),
+        ...circles.circles.flatMap((circle) =>
+          circle.points
+            .slice(1)
+            .map((point, index) =>
+              segmentDistance(x, y, circle.points[index]!, point),
+            ),
+        ),
+      ]
+      const candidate = Math.min(...distances)
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'fibonacciSpiral') {
+      const spiral = fibonacciSpiralGeometryFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (!spiral) continue
+      const candidate = Math.min(
+        ...spiral.points
+          .slice(1)
+          .map((point, index) =>
+            segmentDistance(x, y, spiral.points[index]!, point),
+          ),
+      )
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'fibonacciWedge') {
+      const wedge = fibonacciWedgeGeometryFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      if (!wedge) continue
+      const distances = [
+        ...wedge.boundaries.map(([start, end]) =>
+          segmentDistance(x, y, start, end),
+        ),
+        ...wedge.levels.flatMap((level) =>
+          level.points
+            .slice(1)
+            .map((point, pointIndex) =>
+              segmentDistance(x, y, level.points[pointIndex]!, point),
+            ),
+        ),
+      ]
+      const candidate = Math.min(...distances)
+      const fill = wedge.fill
+      let inside = false
+      for (
+        let current = 0, previous = fill.length - 1;
+        current < fill.length;
+        previous = current++
+      ) {
+        const a = fill[current]!
+        const b = fill[previous]!
+        if (
+          a.y > y !== b.y > y &&
+          x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x
+        )
+          inside = !inside
+      }
+      if (inside || candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = inside ? 0 : candidate
+      }
+      continue
+    }
+    if (object.type === 'brush' || object.type === 'highlighter') {
+      const path = brushPathPointsFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      const candidate = Math.min(
+        ...path
+          .slice(1)
+          .map((point, pointIndex) =>
+            segmentDistance(x, y, path[pointIndex]!, point),
+          ),
+      )
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'gannFan') {
+      const paths = gannFanPathsFor(
+        object.anchors,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )
+      const candidate = Math.min(
+        ...paths.map(({ segment }) =>
+          segmentDistance(x, y, segment[0], segment[1]),
+        ),
+      )
+      if (candidate <= bestDistance) {
+        best = { objectId: object.id, anchorIndex: null }
+        bestDistance = candidate
+      }
+      continue
+    }
+    if (object.type === 'fibonacciChannel') {
+      const paths = fibonacciChannelPathsFor(
         object.anchors,
         bars,
         viewport,
@@ -450,6 +755,42 @@ function pathsFor(
   if (type === 'extendedLine') {
     const segment = extendedLineSegment(a, b, geometry)
     return segment ? [segment] : []
+  }
+  if (type === 'arrowLine') {
+    const arrow = arrowLineGeometryFor(a, b)
+    return arrow
+      ? [
+          arrow.shaft,
+          [arrow.head[0], arrow.head[1]],
+          [arrow.head[1], arrow.head[2]],
+          [arrow.head[2], arrow.head[0]],
+        ]
+      : []
+  }
+  if (type === 'polyline') return polylineSegmentsFor(points)
+  if (type === 'curve') {
+    const start = points[0]
+    const end = points[1]
+    const control = points[2]
+    if (!start || !end || !control) return []
+    const sampled = quadraticCurvePointsFor(start, control, end)
+    if (!sampled) return []
+    return sampled.slice(1).map((point, index) => [sampled[index]!, point])
+  }
+  if (type === 'doubleCurve') {
+    const start = points[0]
+    const end = points[1]
+    const firstControl = points[2]
+    const secondControl = points[3]
+    if (!start || !end || !firstControl || !secondControl) return []
+    const first = quadraticCurvePointsFor(start, firstControl, end)
+    const second = quadraticCurvePointsFor(start, secondControl, end)
+    if (!first || !second) return []
+    return [first, second].flatMap((path) =>
+      path
+        .slice(1)
+        .map((point, index) => [path[index]!, point] as [Point, Point]),
+    )
   }
   if (type === 'ray') {
     const right = geometry.plotX + geometry.plotWidth

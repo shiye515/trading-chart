@@ -433,19 +433,35 @@ export function positionMarks(
 }
 
 function priceLabel(scene: Scene, price: number): string {
-  const value = scene.scale.labelValue(price)
-  const suffix = scene.scale.mode === 'percent' ? '%' : ''
-  const hasExplicitPrecision = isValidPricePrecision(scene.pricePrecision)
+  return formatPrimaryPriceLabel(
+    scene.scale,
+    scene.step,
+    price,
+    scene.pricePrecision,
+    scene.symbolPricePrecision,
+  )
+}
+
+export function formatPrimaryPriceLabel(
+  scale: PriceScale,
+  step: number,
+  price: number,
+  pricePrecision?: number,
+  symbolPricePrecision?: number,
+): string {
+  const value = scale.labelValue(price)
+  const suffix = scale.mode === 'percent' ? '%' : ''
+  const hasExplicitPrecision = isValidPricePrecision(pricePrecision)
   const useSymbolPrecision =
     !hasExplicitPrecision &&
-    (scene.scale.mode === 'regular' || scene.scale.mode === 'log') &&
-    isValidPricePrecision(scene.symbolPricePrecision)
+    (scale.mode === 'regular' || scale.mode === 'log') &&
+    isValidPricePrecision(symbolPricePrecision)
   const precision = hasExplicitPrecision
-    ? scene.pricePrecision
+    ? pricePrecision
     : useSymbolPrecision
-      ? scene.symbolPricePrecision
+      ? symbolPricePrecision
       : undefined
-  const text = formatPrice(value, scene.step, precision).replace(
+  const text = formatPrice(value, step, precision).replace(
     /^-0(?:\.0+)?$/,
     (match) => match.slice(1),
   )
@@ -454,7 +470,7 @@ function priceLabel(scene: Scene, price: number): string {
     !useSymbolPrecision &&
     value !== 0 &&
     Number(text) === 0 &&
-    Math.abs(value) > scene.step * 1e-8
+    Math.abs(value) > step * 1e-8
   )
     return value.toExponential(2) + suffix
   return text + suffix
@@ -1218,6 +1234,7 @@ export function renderMain(
       pricePrecision: isValidPricePrecision(input.pricePrecision)
         ? input.pricePrecision
         : input.symbolPricePrecision,
+      formatPriceLabel: (price) => priceLabel(scene, price),
       viewport: scene.viewport,
       geometry: plot,
       scale: scene.scale,

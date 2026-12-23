@@ -15,6 +15,12 @@ const TOOLS = [
   'Trend line',
   'Fibonacci retracement',
   'Fibonacci Fan',
+  'Fibonacci Arcs',
+  'Fibonacci Circles',
+  'Fibonacci Spiral',
+  'Fibonacci Wedge',
+  'Gann Fan',
+  'Fibonacci Channel',
   'Fibonacci Time Zones',
   'Trend-Based Fib Extension',
   'Patterns',
@@ -24,7 +30,7 @@ const TOOLS = [
   'Icons',
   'Measure',
   'Zoom in',
-  'Magnet mode',
+  'Magnet mode: Off',
   'Stay in drawing mode',
   'Lock all drawing tools',
   'Hide all drawing tools',
@@ -33,7 +39,7 @@ const TOOLS = [
 ]
 
 describe('LeftToolbar', () => {
-  it('lists the nineteen tools in order and enables implemented controls', () => {
+  it('lists the twenty-five tools in order and enables implemented controls', () => {
     render(
       <LeftToolbar
         hidden={false}
@@ -46,7 +52,7 @@ describe('LeftToolbar', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(
       TOOLS,
     )
-    for (const index of [17]) {
+    for (const index of [23]) {
       expect(buttons[index]).toHaveAttribute('aria-disabled', 'true')
       expect(buttons[index]).toHaveAttribute('tabindex', '-1')
       expect(buttons[index]).toHaveAttribute(
@@ -55,9 +61,12 @@ describe('LeftToolbar', () => {
       )
     }
     expect(buttons[0]).toHaveAttribute('aria-pressed', 'true')
-    for (const index of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    for (const index of [
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+      22,
+    ])
       expect(buttons[index]).not.toHaveAttribute('aria-disabled')
-    expect(buttons[18]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[24]).not.toHaveAttribute('aria-disabled')
   })
 
   it('enables clear-all and invokes it when drawing objects exist', () => {
@@ -259,27 +268,58 @@ describe('LeftToolbar', () => {
     expect(onToolChange).toHaveBeenLastCalledWith('shortPosition')
   })
 
-  it('marks the active drawing tool and magnet state', () => {
+  it('shows the selected Magnet mode and offers three accessible choices', async () => {
+    const onMagnetModeChange = vi.fn()
     render(
       <LeftToolbar
         hidden={false}
         onToggleHidden={() => {}}
         tool="ray"
-        magnet
+        magnetMode="weak"
+        onMagnetModeChange={onMagnetModeChange}
       />,
     )
     expect(screen.getByRole('button', { name: 'Trend line' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    expect(screen.getByRole('button', { name: 'Magnet mode' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
+    const magnet = screen.getByRole('button', {
+      name: 'Magnet mode: Weak Magnet',
+    })
+    expect(magnet).toHaveAttribute('aria-pressed', 'true')
+    expect(magnet).toHaveAttribute('aria-haspopup', 'menu')
+    fireEvent.click(magnet)
+    expect(
+      await screen.findByRole('menu', { name: 'Magnet mode' }),
+    ).toBeVisible()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Weak Magnet' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(
+      screen.getByRole('menuitemradio', { name: 'Strong Magnet' }),
     )
+    expect(onMagnetModeChange).toHaveBeenCalledExactlyOnceWith('strong')
     expect(screen.getByRole('button', { name: 'Cursor' })).not.toHaveAttribute(
       'aria-pressed',
       'true',
     )
+  })
+
+  it('opens the Magnet mode menu from the keyboard and returns focus after selection', async () => {
+    const onMagnetModeChange = vi.fn()
+    render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        magnetMode="off"
+        onMagnetModeChange={onMagnetModeChange}
+      />,
+    )
+    const button = screen.getByRole('button', { name: 'Magnet mode: Off' })
+    fireEvent.keyDown(button, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }))
+    expect(onMagnetModeChange).toHaveBeenCalledExactlyOnceWith('off')
+    expect(document.activeElement).toBe(button)
   })
 
   it('toggles Measure mode and reports its active state', () => {
@@ -393,6 +433,144 @@ describe('LeftToolbar', () => {
     expect(fan).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('activates Fibonacci Arcs and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const arcs = screen.getByRole('button', { name: 'Fibonacci Arcs' })
+    fireEvent.click(arcs)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciArcs')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciArcs"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(arcs).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('activates Fibonacci Circles and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const circles = screen.getByRole('button', { name: 'Fibonacci Circles' })
+    fireEvent.click(circles)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciCircles')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciCircles"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(circles).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('activates Fibonacci Spiral and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const spiral = screen.getByRole('button', { name: 'Fibonacci Spiral' })
+    fireEvent.click(spiral)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciSpiral')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciSpiral"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(spiral).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('activates Fibonacci Wedge and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const wedge = screen.getByRole('button', { name: 'Fibonacci Wedge' })
+    fireEvent.click(wedge)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciWedge')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciWedge"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(wedge).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('activates Gann Fan and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const fan = screen.getByRole('button', { name: 'Gann Fan' })
+    fireEvent.click(fan)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('gannFan')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="gannFan"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(fan).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('activates Fibonacci Channel and marks it active', () => {
+    const onToolChange = vi.fn()
+    const { rerender } = render(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        onToolChange={onToolChange}
+      />,
+    )
+    const channel = screen.getByRole('button', { name: 'Fibonacci Channel' })
+    fireEvent.click(channel)
+    expect(onToolChange).toHaveBeenCalledExactlyOnceWith('fibonacciChannel')
+    rerender(
+      <LeftToolbar
+        hidden={false}
+        onToggleHidden={() => {}}
+        tool="fibonacciChannel"
+        onToolChange={onToolChange}
+      />,
+    )
+    expect(channel).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('activates Fibonacci Time Zones and marks it active', () => {
     const onToolChange = vi.fn()
     const { rerender } = render(
@@ -448,7 +626,7 @@ describe('LeftToolbar', () => {
     const groups = Array.from(container.querySelectorAll('.tc-left-group'))
     expect(
       groups.map((group) => group.querySelectorAll('button').length),
-    ).toEqual([11, 2, 4, 1, 1])
+    ).toEqual([17, 2, 4, 1, 1])
     expect(groups[4]).toHaveClass('tc-left-group--last')
     expect(container.querySelectorAll('.tc-separator--row')).toHaveLength(4)
   })

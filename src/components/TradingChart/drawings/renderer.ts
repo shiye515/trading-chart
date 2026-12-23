@@ -27,6 +27,22 @@ import {
   FIBONACCI_EXTENSION_RATIOS,
 } from './fibonacciExtension.js'
 import { fibonacciFanPathsFor } from './fibonacciFan.js'
+import { fibonacciArcsGeometryFor } from './fibonacciArcs.js'
+import { fibonacciCirclesGeometryFor } from './fibonacciCircles.js'
+import { fibonacciSpiralGeometryFor } from './fibonacciSpiral.js'
+import { fibonacciWedgeGeometryFor } from './fibonacciWedge.js'
+import { brushPathPointsFor } from './brush.js'
+import { calloutGeometryFor } from './callout.js'
+import { priceLabelGeometryFor } from './priceLabel.js'
+import { priceNoteTextFor } from './priceNote.js'
+import { arrowLineGeometryFor } from './arrowLine.js'
+import { polylineSegmentsFor } from './polyline.js'
+import { curvePointsFor, quadraticCurvePointsFor } from './curve.js'
+import { doubleCurvePathsFor } from './doubleCurve.js'
+import { isLineStyleDrawingType } from './types.js'
+import { gannFanPathsFor } from './gannFan.js'
+import { gannBoxGeometryFor } from './gannBox.js'
+import { fibonacciChannelPathsFor } from './fibonacciChannel.js'
 import { fibonacciTimeZoneIndices } from './fibonacciTimeZones.js'
 import { doubleTopBottomGeometry } from './doubleTopBottom.js'
 import { elliottCorrectionWaveGeometry } from './elliottCorrectionWave.js'
@@ -63,6 +79,7 @@ export interface DrawingRenderInput {
   bars: readonly Bar[]
   sourceBars?: readonly Bar[]
   pricePrecision?: number
+  formatPriceLabel?: (price: number) => string
   viewport: ViewportState
   geometry: ChartGeometry
   scale: PriceScale
@@ -93,8 +110,50 @@ export function drawDrawings(
           drawingAnchorToPoint(anchor, bars, viewport, geometry, scale),
         )
         .filter((point): point is { x: number; y: number } => point !== null)
-      if (!points.length) continue
-      if (object.type === 'text') {
+      if (
+        !points.length &&
+        object.type !== 'fibonacciChannel' &&
+        object.type !== 'fibonacciArcs' &&
+        object.type !== 'fibonacciCircles' &&
+        object.type !== 'fibonacciSpiral' &&
+        object.type !== 'fibonacciWedge' &&
+        object.type !== 'brush' &&
+        object.type !== 'highlighter' &&
+        object.type !== 'gannFan' &&
+        object.type !== 'gannBox'
+      )
+        continue
+      if (object.type === 'priceLabel') {
+        drawPriceLabel(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'priceNote') {
+        const target = object.anchors[0]
+        if (!target) continue
+        const price =
+          input.formatPriceLabel?.(target.price) ??
+          formatValue(
+            input.scale.labelValue(target.price),
+            input.pricePrecision,
+          )
+        const priceText =
+          input.formatPriceLabel || input.scale.mode !== 'percent'
+            ? price
+            : `${price}%`
+        drawCallout(
+          ctx,
+          object.anchors,
+          priceNoteTextFor(priceText, object.text ?? ''),
+          object.style,
+          input,
+        )
+      } else if (object.type === 'arrowLine') {
+        drawArrowLine(ctx, points, object.style)
+      } else if (object.type === 'curve') {
+        drawCurve(ctx, object.anchors, points, object.style, input)
+      } else if (object.type === 'doubleCurve') {
+        drawDoubleCurve(ctx, object.anchors, points, object.style, input)
+      } else if (object.type === 'callout') {
+        drawCallout(ctx, object.anchors, object.text ?? '', object.style, input)
+      } else if (object.type === 'text') {
         drawTextAnnotation(
           ctx,
           points[0]!,
@@ -126,6 +185,8 @@ export function drawDrawings(
         )
       } else if (object.type === 'parallelChannel') {
         drawParallelChannel(ctx, points, object.style, input)
+      } else if (object.type === 'gannBox') {
+        drawGannBox(ctx, object.anchors, object.style, input)
       } else if (object.type === 'pitchfork') {
         drawPitchfork(ctx, points, object.style, geometry)
       } else if (object.type === 'headAndShouldersPattern') {
@@ -146,6 +207,22 @@ export function drawDrawings(
         drawFibonacciTimeZones(ctx, object.anchors, object.style, input)
       } else if (object.type === 'fibonacciFan') {
         drawFibonacciFan(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'fibonacciArcs') {
+        drawFibonacciArcs(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'fibonacciCircles') {
+        drawFibonacciCircles(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'fibonacciSpiral') {
+        drawFibonacciSpiral(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'fibonacciWedge') {
+        drawFibonacciWedge(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'brush') {
+        drawBrush(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'highlighter') {
+        drawBrush(ctx, object.anchors, object.style, input, false, true)
+      } else if (object.type === 'gannFan') {
+        drawGannFan(ctx, object.anchors, object.style, input)
+      } else if (object.type === 'fibonacciChannel') {
+        drawFibonacciChannel(ctx, object.anchors, object.style, input)
       } else if (object.type === 'fibonacciExtension') {
         drawFibonacciExtension(ctx, object.anchors, object.style, input)
       } else if (object.type === 'fibonacciRetracement') {
@@ -162,26 +239,34 @@ export function drawDrawings(
         ctx.lineWidth = object.style.lineWidth
         ctx.lineCap = 'round'
         ctx.lineJoin = 'round'
-        ctx.setLineDash([])
+        ctx.setLineDash(
+          isLineStyleDrawingType(object.type)
+            ? linePatternDash(object.style.lineStyle)
+            : [],
+        )
         ctx.stroke()
       }
       if (input.selectedId === object.id) {
         const handles =
-          object.type === 'horizontalLine'
-            ? [
-                {
-                  x: geometry.plotX + geometry.plotWidth / 2,
-                  y: points[0]!.y,
-                },
-              ]
-            : object.type === 'verticalLine'
-              ? [
-                  {
-                    x: points[0]!.x,
-                    y: geometry.plotHeight / 2,
-                  },
-                ]
-              : points
+          object.type === 'brush'
+            ? []
+            : object.type === 'highlighter'
+              ? []
+              : object.type === 'horizontalLine'
+                ? [
+                    {
+                      x: geometry.plotX + geometry.plotWidth / 2,
+                      y: points[0]!.y,
+                    },
+                  ]
+                : object.type === 'verticalLine'
+                  ? [
+                      {
+                        x: points[0]!.x,
+                        y: geometry.plotHeight / 2,
+                      },
+                    ]
+                  : points
         for (const point of handles)
           drawHandle(ctx, point, theme, input.lockAll || object.locked)
       }
@@ -222,6 +307,212 @@ export function drawDrawings(
           )
         } else {
           drawPrimitive(ctx, 'fibonacciFan', points, geometry)
+          ctx.strokeStyle = theme.crosshairColor
+          ctx.lineWidth = 1.5
+          ctx.globalAlpha = 0.8
+          ctx.setLineDash([5, 3])
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+        }
+      } else if (input.preview.type === 'fibonacciArcs') {
+        if (input.preview.anchors.length >= 2) {
+          drawFibonacciArcs(
+            ctx,
+            input.preview.anchors,
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        } else {
+          drawPrimitive(ctx, 'trendLine', points, geometry)
+          ctx.strokeStyle = theme.crosshairColor
+          ctx.lineWidth = 1.5
+          ctx.globalAlpha = 0.8
+          ctx.setLineDash([5, 3])
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+        }
+      } else if (input.preview.type === 'fibonacciCircles') {
+        if (input.preview.anchors.length >= 2) {
+          drawFibonacciCircles(
+            ctx,
+            input.preview.anchors,
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        } else {
+          drawPrimitive(ctx, 'trendLine', points, geometry)
+          ctx.strokeStyle = theme.crosshairColor
+          ctx.lineWidth = 1.5
+          ctx.globalAlpha = 0.8
+          ctx.setLineDash([5, 3])
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+        }
+      } else if (input.preview.type === 'fibonacciSpiral') {
+        if (input.preview.anchors.length >= 2) {
+          drawFibonacciSpiral(
+            ctx,
+            input.preview.anchors,
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        } else {
+          drawPrimitive(ctx, 'trendLine', points, geometry)
+          ctx.strokeStyle = theme.crosshairColor
+          ctx.lineWidth = 1.5
+          ctx.globalAlpha = 0.8
+          ctx.setLineDash([5, 3])
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+        }
+      } else if (input.preview.type === 'fibonacciWedge') {
+        if (input.preview.anchors.length >= 2) {
+          drawFibonacciWedge(
+            ctx,
+            input.preview.anchors,
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        } else {
+          drawPrimitive(ctx, 'trendLine', points, geometry)
+          ctx.strokeStyle = theme.crosshairColor
+          ctx.lineWidth = 1.5
+          ctx.globalAlpha = 0.8
+          ctx.setLineDash([5, 3])
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+        }
+      } else if (input.preview.type === 'brush') {
+        drawBrush(
+          ctx,
+          input.preview.anchors,
+          { color: theme.crosshairColor, lineWidth: 1.5 },
+          input,
+          true,
+        )
+      } else if (input.preview.type === 'highlighter') {
+        drawBrush(
+          ctx,
+          input.preview.anchors,
+          { color: theme.crosshairColor, lineWidth: 8 },
+          input,
+          true,
+          true,
+        )
+      } else if (input.preview.type === 'callout') {
+        drawCallout(
+          ctx,
+          input.preview.anchors,
+          'Callout',
+          { color: theme.crosshairColor, lineWidth: 1.5 },
+          input,
+          true,
+        )
+      } else if (input.preview.type === 'priceNote') {
+        const target = input.preview.anchors[0]
+        if (target) {
+          const price =
+            input.formatPriceLabel?.(target.price) ??
+            formatValue(
+              input.scale.labelValue(target.price),
+              input.pricePrecision,
+            )
+          const priceText =
+            input.formatPriceLabel || input.scale.mode !== 'percent'
+              ? price
+              : `${price}%`
+          drawCallout(
+            ctx,
+            input.preview.anchors,
+            priceNoteTextFor(priceText, ''),
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        }
+      } else if (input.preview.type === 'arrowLine') {
+        drawArrowLine(
+          ctx,
+          points,
+          { color: theme.crosshairColor, lineWidth: 1.5 },
+          true,
+        )
+      } else if (input.preview.type === 'curve') {
+        drawCurve(
+          ctx,
+          input.preview.anchors,
+          points,
+          { color: theme.crosshairColor, lineWidth: 1.5 },
+          input,
+          true,
+        )
+      } else if (input.preview.type === 'doubleCurve') {
+        drawDoubleCurve(
+          ctx,
+          input.preview.anchors,
+          points,
+          { color: theme.crosshairColor, lineWidth: 1.5 },
+          input,
+          true,
+        )
+      } else if (input.preview.type === 'gannFan') {
+        if (input.preview.anchors.length >= 2) {
+          drawGannFan(
+            ctx,
+            input.preview.anchors,
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        } else {
+          drawPrimitive(ctx, 'trendLine', points, geometry)
+          ctx.strokeStyle = theme.crosshairColor
+          ctx.lineWidth = 1.5
+          ctx.globalAlpha = 0.8
+          ctx.setLineDash([5, 3])
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+        }
+      } else if (input.preview.type === 'gannBox') {
+        if (input.preview.anchors.length >= 2) {
+          drawGannBox(
+            ctx,
+            input.preview.anchors,
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        } else {
+          drawPrimitive(ctx, 'rectangle', points, geometry)
+          ctx.strokeStyle = theme.crosshairColor
+          ctx.lineWidth = 1.5
+          ctx.globalAlpha = 0.8
+          ctx.setLineDash([5, 3])
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.globalAlpha = 1
+        }
+      } else if (input.preview.type === 'fibonacciChannel') {
+        if (input.preview.anchors.length === 3) {
+          drawFibonacciChannel(
+            ctx,
+            input.preview.anchors,
+            { color: theme.crosshairColor, lineWidth: 1.5 },
+            input,
+            true,
+          )
+        } else {
+          drawPrimitive(ctx, 'trendLine', points, geometry)
           ctx.strokeStyle = theme.crosshairColor
           ctx.lineWidth = 1.5
           ctx.globalAlpha = 0.8
@@ -618,16 +909,19 @@ function drawTextAnnotation(
   text: string,
   style: DrawingStyle,
   theme: ChartTheme,
+  preview = false,
 ): void {
   const layout = layoutTextAnnotation(text)
   ctx.save()
   ctx.fillStyle = theme.background
-  ctx.globalAlpha = 0.96
+  ctx.globalAlpha = preview ? 0.72 : 0.96
   ctx.fillRect(origin.x, origin.y, layout.width, layout.height)
-  ctx.globalAlpha = 1
+  ctx.globalAlpha = preview ? 0.8 : 1
   ctx.strokeStyle = style.color
   ctx.lineWidth = style.lineWidth
+  ctx.setLineDash(preview ? [5, 3] : [])
   ctx.strokeRect(origin.x, origin.y, layout.width, layout.height)
+  ctx.setLineDash([])
   ctx.font = TEXT_ANNOTATION_FONT
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
@@ -640,6 +934,316 @@ function drawTextAnnotation(
       layout.width - TEXT_ANNOTATION_PADDING * 2,
     ),
   )
+  ctx.restore()
+}
+
+function drawCallout(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  text: string,
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const callout = calloutGeometryFor(
+    anchors,
+    text,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!callout) {
+    const anchor = anchors[0]
+    if (!preview || !anchor) return
+    const target = drawingAnchorToPoint(
+      anchor,
+      input.bars,
+      input.viewport,
+      input.geometry,
+      input.scale,
+    )
+    if (!target) return
+    ctx.save()
+    ctx.fillStyle = input.theme.crosshairColor
+    ctx.globalAlpha = 0.8
+    ctx.beginPath()
+    ctx.arc(target.x, target.y, 3, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+    return
+  }
+  ctx.save()
+  ctx.strokeStyle = style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.setLineDash(preview ? [5, 3] : [])
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.beginPath()
+  ctx.moveTo(callout.connector[0].x, callout.connector[0].y)
+  ctx.lineTo(callout.connector[1].x, callout.connector[1].y)
+  ctx.stroke()
+  ctx.restore()
+  drawTextAnnotation(
+    ctx,
+    { x: callout.box.x, y: callout.box.y },
+    text,
+    style,
+    input.theme,
+    preview,
+  )
+}
+
+function drawPriceLabel(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+): void {
+  const anchor = anchors[0]
+  if (!anchor) return
+  const point = drawingAnchorToPoint(
+    anchor,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!point) return
+  const text =
+    input.formatPriceLabel?.(anchor.price) ??
+    formatValue(anchor.price, input.pricePrecision)
+  const label = priceLabelGeometryFor(point, text, input.geometry)
+  if (!label) return
+  ctx.save()
+  ctx.strokeStyle = style.color
+  ctx.fillStyle = style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.setLineDash([])
+  ctx.beginPath()
+  ctx.moveTo(label.connector[0].x, label.connector[0].y)
+  ctx.lineTo(label.connector[1].x, label.connector[1].y)
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(label.anchor.x, label.anchor.y, 2.5, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+  drawTextAnnotation(
+    ctx,
+    { x: label.box.x, y: label.box.y },
+    text,
+    style,
+    input.theme,
+  )
+}
+
+function drawArrowLine(
+  ctx: CanvasRenderingContext2D,
+  points: readonly { x: number; y: number }[],
+  style: DrawingStyle,
+  preview = false,
+): void {
+  const start = points[0]
+  if (!start) return
+  const geometry = points[1] ? arrowLineGeometryFor(start, points[1]) : null
+  const color = style.color
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.fillStyle = color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.globalAlpha = preview ? 0.8 : 1
+  if (!geometry) {
+    if (preview) {
+      ctx.beginPath()
+      ctx.arc(start.x, start.y, 2.5, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.restore()
+    return
+  }
+  ctx.setLineDash(preview ? [5, 3] : linePatternDash(style.lineStyle))
+  ctx.beginPath()
+  ctx.moveTo(geometry.shaft[0].x, geometry.shaft[0].y)
+  ctx.lineTo(geometry.shaft[1].x, geometry.shaft[1].y)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.beginPath()
+  ctx.moveTo(geometry.head[0].x, geometry.head[0].y)
+  ctx.lineTo(geometry.head[1].x, geometry.head[1].y)
+  ctx.lineTo(geometry.head[2].x, geometry.head[2].y)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawCurve(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  points: readonly { x: number; y: number }[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  if (!points.length) return
+  let sampled =
+    anchors.length >= 3
+      ? curvePointsFor(
+          anchors,
+          input.bars,
+          input.viewport,
+          input.geometry,
+          input.scale,
+        )
+      : null
+  if (!sampled && preview) {
+    if (points.length >= 2) {
+      sampled = quadraticCurvePointsFor(
+        points[0]!,
+        {
+          x: (points[0]!.x + points[1]!.x) / 2,
+          y: (points[0]!.y + points[1]!.y) / 2,
+        },
+        points[1]!,
+        2,
+      )
+    } else {
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(points[0]!.x, points[0]!.y, 2.5, 0, Math.PI * 2)
+      ctx.fillStyle = style.color
+      ctx.globalAlpha = 0.8
+      ctx.fill()
+      ctx.restore()
+      return
+    }
+  }
+  if (!sampled) return
+  ctx.save()
+  ctx.strokeStyle = style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.setLineDash(preview ? [5, 3] : linePatternDash(style.lineStyle))
+  ctx.beginPath()
+  ctx.moveTo(sampled[0]!.x, sampled[0]!.y)
+  for (const point of sampled.slice(1)) ctx.lineTo(point.x, point.y)
+  ctx.stroke()
+  ctx.restore()
+}
+
+function drawDoubleCurve(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  points: readonly { x: number; y: number }[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  if (!points.length) return
+  let paths: readonly (readonly { x: number; y: number }[])[] = []
+  if (anchors.length >= 4) {
+    const doubleCurve = doubleCurvePathsFor(
+      anchors,
+      input.bars,
+      input.viewport,
+      input.geometry,
+      input.scale,
+    )
+    if (!doubleCurve) return
+    paths = [doubleCurve.first, doubleCurve.second]
+  } else if (preview && points.length === 1) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(points[0]!.x, points[0]!.y, 2.5, 0, Math.PI * 2)
+    ctx.fillStyle = style.color
+    ctx.globalAlpha = 0.8
+    ctx.fill()
+    ctx.restore()
+    return
+  } else if (preview && points.length >= 2) {
+    const baseline = [points[0]!, points[1]!]
+    if (anchors.length >= 3) {
+      const first = curvePointsFor(
+        anchors.slice(0, 3),
+        input.bars,
+        input.viewport,
+        input.geometry,
+        input.scale,
+      )
+      if (first) paths = [first, baseline]
+      else paths = [baseline]
+    } else {
+      paths = [baseline]
+    }
+  }
+  if (!paths.length) return
+  ctx.save()
+  ctx.strokeStyle = style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.setLineDash(preview ? [5, 3] : linePatternDash(style.lineStyle))
+  for (const path of paths) {
+    if (path.length < 2) continue
+    ctx.beginPath()
+    ctx.moveTo(path[0]!.x, path[0]!.y)
+    for (const point of path.slice(1)) ctx.lineTo(point.x, point.y)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function linePatternDash(lineStyle: DrawingStyle['lineStyle']): number[] {
+  if (lineStyle === 'dashed') return [6, 4]
+  if (lineStyle === 'dotted') return [1, 3]
+  return []
+}
+
+function drawBrush(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+  highlighter = false,
+): void {
+  const points = brushPathPointsFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!points.length) return
+  ctx.save()
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.lineWidth = highlighter ? 8 : style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.globalAlpha = highlighter ? 0.35 : preview ? 0.8 : 1
+  if (points.length === 1) {
+    ctx.beginPath()
+    ctx.arc(
+      points[0]!.x,
+      points[0]!.y,
+      Math.max(1, style.lineWidth / 2),
+      0,
+      Math.PI * 2,
+    )
+    ctx.fill()
+  } else {
+    ctx.beginPath()
+    ctx.moveTo(points[0]!.x, points[0]!.y)
+    for (const point of points.slice(1)) ctx.lineTo(point.x, point.y)
+    ctx.setLineDash(preview ? [5, 3] : [])
+    ctx.stroke()
+  }
   ctx.restore()
 }
 
@@ -989,6 +1593,64 @@ function drawParallelChannel(
   ctx.restore()
 }
 
+function drawGannBox(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const box = gannBoxGeometryFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!box) return
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(box.rectangle[0].x, box.rectangle[0].y)
+  for (const point of box.rectangle.slice(1)) ctx.lineTo(point.x, point.y)
+  ctx.closePath()
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.globalAlpha = 0.05
+  ctx.fill()
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.setLineDash(preview ? [5, 3] : [])
+  ctx.font = '11px sans-serif'
+  ctx.textBaseline = 'bottom'
+  for (const level of box.priceLevels) {
+    const [start, end] = level.segment
+    ctx.beginPath()
+    ctx.moveTo(start.x, start.y)
+    ctx.lineTo(end.x, end.y)
+    ctx.stroke()
+    ctx.textAlign = 'right'
+    ctx.fillText(
+      `${formatValue(level.ratio * 100)}% ${formatValue(level.price, input.pricePrecision)}`,
+      end.x - 4,
+      end.y - 2,
+    )
+  }
+  ctx.textBaseline = 'top'
+  for (const level of box.timeLevels) {
+    const [start, end] = level.segment
+    ctx.beginPath()
+    ctx.moveTo(start.x, start.y)
+    ctx.lineTo(end.x, end.y)
+    ctx.stroke()
+    ctx.textAlign = 'center'
+    ctx.fillText(`${formatValue(level.ratio * 100)}%`, end.x, end.y - 14)
+  }
+  ctx.setLineDash([])
+  ctx.restore()
+}
+
 function drawFibonacciExtension(
   ctx: CanvasRenderingContext2D,
   anchors: readonly DrawingAnchor[],
@@ -1084,6 +1746,263 @@ function drawFibonacciFan(
     ctx.fillText(
       `${formatValue(path.ratio * 100)}% ${formatValue(path.price, input.pricePrecision)}`,
       edgeX,
+      end.y - 2,
+    )
+  }
+  ctx.restore()
+}
+
+function drawFibonacciArcs(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const geometry = fibonacciArcsGeometryFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!geometry) return
+  ctx.save()
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.font = '11px sans-serif'
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.setLineDash(preview ? [5, 3] : [3, 3])
+  ctx.beginPath()
+  ctx.moveTo(geometry.baseline[0].x, geometry.baseline[0].y)
+  ctx.lineTo(geometry.baseline[1].x, geometry.baseline[1].y)
+  ctx.stroke()
+  ctx.setLineDash(preview ? [5, 3] : [])
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'bottom'
+  for (const arc of geometry.arcs) {
+    const first = arc.points[0]
+    if (!first) continue
+    ctx.beginPath()
+    ctx.moveTo(first.x, first.y)
+    for (const point of arc.points.slice(1)) ctx.lineTo(point.x, point.y)
+    ctx.stroke()
+    ctx.fillText(
+      `${formatValue(arc.ratio * 100)}% ${formatValue(arc.price, input.pricePrecision)}`,
+      arc.intersection.x + 4,
+      arc.intersection.y - 2,
+    )
+  }
+  ctx.restore()
+}
+
+function drawFibonacciCircles(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const geometry = fibonacciCirclesGeometryFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!geometry) return
+  ctx.save()
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.font = '11px sans-serif'
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.setLineDash(preview ? [5, 3] : [3, 3])
+  ctx.beginPath()
+  ctx.moveTo(geometry.baseline[0].x, geometry.baseline[0].y)
+  ctx.lineTo(geometry.baseline[1].x, geometry.baseline[1].y)
+  ctx.stroke()
+  ctx.setLineDash(preview ? [5, 3] : [])
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'bottom'
+  for (const circle of geometry.circles) {
+    const first = circle.points[0]
+    if (!first) continue
+    ctx.beginPath()
+    ctx.moveTo(first.x, first.y)
+    for (const point of circle.points.slice(1)) ctx.lineTo(point.x, point.y)
+    ctx.closePath()
+    ctx.stroke()
+    ctx.fillText(
+      `${formatValue(circle.ratio * 100)}% ${formatValue(circle.price, input.pricePrecision)}`,
+      circle.intersection.x + 4,
+      circle.intersection.y - 2,
+    )
+  }
+  ctx.restore()
+}
+
+function drawFibonacciSpiral(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const spiral = fibonacciSpiralGeometryFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!spiral) return
+  const first = spiral.points[0]
+  if (!first) return
+  ctx.save()
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.setLineDash(preview ? [5, 3] : [])
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.beginPath()
+  ctx.moveTo(first.x, first.y)
+  for (const point of spiral.points.slice(1)) ctx.lineTo(point.x, point.y)
+  ctx.stroke()
+  ctx.restore()
+}
+
+function drawFibonacciWedge(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const wedge = fibonacciWedgeGeometryFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!wedge) return
+  ctx.save()
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.globalAlpha = preview ? 0.12 : 0.08
+  ctx.beginPath()
+  ctx.moveTo(wedge.fill[0]!.x, wedge.fill[0]!.y)
+  for (const point of wedge.fill.slice(1)) ctx.lineTo(point.x, point.y)
+  ctx.closePath()
+  ctx.fill()
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.setLineDash(preview ? [5, 3] : [])
+  for (const [start, end] of wedge.boundaries) {
+    ctx.beginPath()
+    ctx.moveTo(start.x, start.y)
+    ctx.lineTo(end.x, end.y)
+    ctx.stroke()
+  }
+  ctx.font = '11px sans-serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'bottom'
+  for (const level of wedge.levels) {
+    const first = level.points[0]!
+    ctx.beginPath()
+    ctx.moveTo(first.x, first.y)
+    for (const point of level.points.slice(1)) ctx.lineTo(point.x, point.y)
+    ctx.stroke()
+    ctx.fillText(
+      `${formatValue(level.ratio * 100)}% ${formatValue(level.price, input.pricePrecision)}`,
+      level.intersection.x + 4,
+      level.intersection.y - 2,
+    )
+  }
+  ctx.restore()
+}
+
+function drawGannFan(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const paths = gannFanPathsFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!paths.length) return
+  ctx.save()
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.font = '11px sans-serif'
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'bottom'
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.setLineDash(preview ? [5, 3] : [])
+  for (const path of paths) {
+    const [start, end] = path.segment
+    ctx.beginPath()
+    ctx.moveTo(start.x, start.y)
+    ctx.lineTo(end.x, end.y)
+    ctx.stroke()
+    ctx.fillText(
+      `${path.angle} ${formatValue(path.price, input.pricePrecision)}`,
+      input.geometry.plotX + input.geometry.plotWidth - 4,
+      end.y - 2,
+    )
+  }
+  ctx.restore()
+}
+
+function drawFibonacciChannel(
+  ctx: CanvasRenderingContext2D,
+  anchors: readonly DrawingAnchor[],
+  style: DrawingStyle,
+  input: DrawingRenderInput,
+  preview = false,
+): void {
+  const paths = fibonacciChannelPathsFor(
+    anchors,
+    input.bars,
+    input.viewport,
+    input.geometry,
+    input.scale,
+  )
+  if (!paths.length) return
+  const right = input.geometry.plotX + input.geometry.plotWidth - 4
+  ctx.save()
+  ctx.strokeStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.fillStyle = preview ? input.theme.crosshairColor : style.color
+  ctx.lineWidth = style.lineWidth
+  ctx.lineCap = 'round'
+  ctx.font = '11px sans-serif'
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'bottom'
+  ctx.globalAlpha = preview ? 0.8 : 1
+  ctx.setLineDash(preview ? [5, 3] : [])
+  for (const path of paths) {
+    const [start, end] = path.segment
+    ctx.beginPath()
+    ctx.moveTo(start.x, start.y)
+    ctx.lineTo(end.x, end.y)
+    ctx.stroke()
+    ctx.fillText(
+      `${formatValue(path.ratio * 100)}% ${formatValue(path.endPrice, input.pricePrecision)}`,
+      right,
       end.y - 2,
     )
   }
@@ -1208,6 +2127,13 @@ function drawPrimitive(
   if (!points.length) return
   const first = points[0]!
   ctx.beginPath()
+  if (type === 'polyline') {
+    for (const [start, end] of polylineSegmentsFor(points)) {
+      ctx.moveTo(start.x, start.y)
+      ctx.lineTo(end.x, end.y)
+    }
+    return
+  }
   if (type === 'horizontalLine') {
     ctx.moveTo(geometry.plotX, first.y)
     ctx.lineTo(geometry.plotX + geometry.plotWidth, first.y)

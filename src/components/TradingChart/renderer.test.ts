@@ -34,6 +34,7 @@ import {
 } from './indicators/builtins.js'
 import type { IndicatorResult } from './indicators/calculate.js'
 import type { ComparisonSeries } from './comparison.js'
+import type { DrawingObject } from './drawings/types.js'
 
 // Colour expectations read from the theme under test.
 const D = lightTheme
@@ -1282,6 +1283,51 @@ describe('price axis layout and readings', () => {
     opsOf(ctx, 'fillText').find(
       (c) => c.style.fillStyle === D.crosshairLabelTextColor,
     )
+  it.each([
+    {
+      mode: 'regular' as const,
+      pricePrecision: 3,
+      symbolPricePrecision: 2,
+      expected: '18.000',
+    },
+    {
+      mode: 'regular' as const,
+      pricePrecision: undefined,
+      symbolPricePrecision: 4,
+      expected: '18.0000',
+    },
+    {
+      mode: 'percent' as const,
+      pricePrecision: 1,
+      symbolPricePrecision: 6,
+      expected: '-10.0%',
+    },
+  ])(
+    'formats a Price Label like the $mode axis with effective precision',
+    ({ mode, pricePrecision, symbolPricePrecision, expected }) => {
+      const drawing: DrawingObject = {
+        id: 'price-label',
+        type: 'priceLabel',
+        anchors: [{ time: sample[1]!.time, price: sample[1]!.close }],
+        style: { color: '#2962ff', lineWidth: 1.5 },
+        locked: false,
+        hidden: false,
+      }
+      const main = draw('candles', {
+        bars: sample,
+        priceScale: { ...DEFAULT_PRICE_SCALE, mode },
+        pricePrecision,
+        symbolPricePrecision,
+        drawings: [drawing],
+      })
+      expect(latest(main)?.args[0]).toBe(expected)
+      expect(
+        opsOf(main, 'fillText')
+          .filter((call) => call.style.fillStyle === '#2962ff')
+          .map((call) => call.args[0]),
+      ).toContain(expected)
+    },
+  )
   it.each(CHART_STYLES)(
     'clips $id after shifting the plot and keeps volume at the bottom',
     ({ id }) => {

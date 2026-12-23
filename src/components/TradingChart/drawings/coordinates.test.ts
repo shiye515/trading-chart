@@ -46,7 +46,7 @@ describe('drawing coordinates', () => {
             viewport,
             plot,
             axis,
-            false,
+            'off',
           )!
           expect(anchor.time).toBe(start + 1.75 * minute)
           expect(anchor.price).toBeCloseTo(37)
@@ -87,7 +87,7 @@ describe('drawing coordinates', () => {
       viewport,
       geometry,
       scale,
-      false,
+      'off',
     )!
     expect(anchor.time).toBe(start + 9 * minute)
     expect(
@@ -101,7 +101,7 @@ describe('drawing coordinates', () => {
         viewport,
         geometry,
         scale,
-        false,
+        'off',
       ),
     ).toBeNull()
     expect(
@@ -140,7 +140,15 @@ describe('drawing coordinates', () => {
       ),
     ).toBeNull()
     expect(
-      pointerToDrawingAnchor(at(2), 100, [], viewport, geometry, scale, true),
+      pointerToDrawingAnchor(
+        at(2),
+        100,
+        [],
+        viewport,
+        geometry,
+        scale,
+        'strong',
+      ),
     ).toBeNull()
     for (const [x, y] of [
       [geometry.plotX - 1, 100],
@@ -151,7 +159,7 @@ describe('drawing coordinates', () => {
       [at(2), NaN],
     ]) {
       expect(
-        pointerToDrawingAnchor(x, y, bars, viewport, geometry, scale, true),
+        pointerToDrawingAnchor(x, y, bars, viewport, geometry, scale, 'strong'),
       ).toBeNull()
     }
   })
@@ -173,7 +181,7 @@ describe('drawing coordinates', () => {
         view,
         geometry,
         scale,
-        false,
+        'off',
       )?.time,
     ).toBe(start)
   })
@@ -186,7 +194,7 @@ describe('drawing coordinates', () => {
       viewport,
       geometry,
       scale,
-      false,
+      'off',
     )!
     expect(anchor.time).toBe(start)
     expect(
@@ -200,7 +208,7 @@ describe('drawing coordinates', () => {
         viewport,
         geometry,
         scale,
-        false,
+        'off',
       ),
     ).toBeNull()
     expect(
@@ -224,32 +232,23 @@ describe('OHLC magnet', () => {
       const y = scale.toY(high)
       expect(snapPriceToOHLC(bars[2], y - 8, scale)).toBe(high)
       expect(snapPriceToOHLC(bars[2], y - 8.01, scale)).toBeNull()
-      const pointer = (magnet: boolean) =>
+      const pointer = (magnetMode: 'off' | 'weak' | 'strong', offset = 3) =>
         pointerToDrawingAnchor(
           at(1.75),
-          y - 3,
+          y - offset,
           bars,
           viewport,
           geometry,
           scale,
-          magnet,
+          magnetMode,
         )!
-      expect(pointer(true)).toEqual({
+      expect(pointer('weak')).toEqual({
         time: start + 3.25 * minute,
         price: high,
       })
-      expect(pointer(false).price).toBeCloseTo(scale.fromY(y - 3))
-      expect(
-        pointerToDrawingAnchor(
-          at(1.75),
-          y - 10,
-          bars,
-          viewport,
-          geometry,
-          scale,
-          true,
-        )?.price,
-      ).toBeCloseTo(scale.fromY(y - 10))
+      expect(pointer('off').price).toBeCloseTo(scale.fromY(y - 3))
+      expect(pointer('weak', 8.01).price).toBeCloseTo(scale.fromY(y - 8.01))
+      expect(pointer('strong', 40).price).toBe(high)
     },
   )
   it('chooses the nearest pixel on an inverted log scale', () => {

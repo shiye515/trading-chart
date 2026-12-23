@@ -60,6 +60,11 @@ describe('Quick Search command catalog', () => {
     ).toEqual([
       'drawing.fibonacciRetracement',
       'drawing.fibonacciFan',
+      'drawing.fibonacciArcs',
+      'drawing.fibonacciCircles',
+      'drawing.fibonacciSpiral',
+      'drawing.fibonacciWedge',
+      'drawing.fibonacciChannel',
       'drawing.fibonacciTimeZones',
     ])
     expect(
@@ -67,8 +72,126 @@ describe('Quick Search command catalog', () => {
     ).toEqual([
       'drawing.fibonacciRetracement',
       'drawing.fibonacciFan',
+      'drawing.fibonacciArcs',
+      'drawing.fibonacciCircles',
+      'drawing.fibonacciSpiral',
+      'drawing.fibonacciWedge',
+      'drawing.fibonacciChannel',
       'drawing.fibonacciTimeZones',
     ])
+  })
+
+  it('offers Gann Fan through Gann search aliases', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'gann').map(({ id }) => id),
+    ).toEqual(['drawing.gannBox', 'drawing.gannFan'])
+    expect(
+      filterQuickSearchCommands(commands, 'gann angles').map(({ id }) => id),
+    ).toEqual(['drawing.gannFan'])
+  })
+
+  it('offers Gann Box through its grid alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'gann box').map(({ id }) => id),
+    ).toEqual(['drawing.gannBox'])
+    expect(
+      filterQuickSearchCommands(commands, 'gann grid').map(({ id }) => id),
+    ).toEqual(['drawing.gannBox'])
+  })
+
+  it('offers Fibonacci Arcs through its arc alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'arcs').map(({ id }) => id),
+    ).toEqual(['drawing.fibonacciArcs'])
+  })
+
+  it('offers Fibonacci Circles through its circle alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'circles').map(({ id }) => id),
+    ).toEqual(['drawing.fibonacciCircles'])
+  })
+
+  it('offers Fibonacci Spiral through its spiral alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'spiral').map(({ id }) => id),
+    ).toEqual(['drawing.fibonacciSpiral'])
+  })
+
+  it('offers Fibonacci Wedge through its wedge alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'wedge').map(({ id }) => id),
+    ).toEqual(['drawing.fibonacciWedge'])
+  })
+
+  it('offers Brush through its freehand alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'freehand').map(({ id }) => id),
+    ).toEqual(['drawing.brush'])
+  })
+
+  it('offers Highlighter through its highlight alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'highlight').map(({ id }) => id),
+    ).toEqual(['drawing.highlighter'])
+  })
+
+  it('offers Callout through its label leader alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'label leader').map(({ id }) => id),
+    ).toEqual(['drawing.callout'])
+  })
+
+  it('offers Price Label through its price tag alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'price tag').map(({ id }) => id),
+    ).toEqual(['drawing.priceLabel'])
+  })
+
+  it('offers Price Note through its annotated price alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'price note').map(({ id }) => id),
+    ).toEqual(['drawing.priceNote'])
+  })
+
+  it('offers Arrow line through its directional arrow alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'arrow line').map(({ id }) => id),
+    ).toEqual(['drawing.arrowLine'])
+  })
+
+  it('offers Polyline through its path alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'path').map(({ id }) => id),
+    ).toContain('drawing.polyline')
+  })
+
+  it('offers Curve through its quadratic alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'quadratic curve').map(
+        ({ id }) => id,
+      ),
+    ).toEqual(['drawing.curve'])
+  })
+
+  it('offers Double Curve through its paired curve alias', () => {
+    const commands = createQuickSearchCommands(everythingAvailable)
+    expect(
+      filterQuickSearchCommands(commands, 'double curve').map(({ id }) => id),
+    ).toEqual(['drawing.doubleCurve'])
   })
 
   it('offers the Double Top/Bottom pattern by either pattern name', () => {

@@ -6,7 +6,7 @@ import {
   visibleIndexRange,
   type PriceScale,
 } from '../scale.js'
-import type { DrawingAnchor } from './types.js'
+import type { DrawingAnchor, DrawingMagnetMode } from './types.js'
 
 /** Distance is measured on the active scale in CSS pixels. */
 export function snapPriceToOHLC(
@@ -61,7 +61,7 @@ export function pointerToDrawingAnchor(
   viewport: ViewportState,
   geometry: ChartGeometry,
   scale: PriceScale,
-  magnet: boolean,
+  magnetMode: DrawingMagnetMode,
 ): DrawingAnchor | null {
   const { plotX, plotWidth, plotHeight } = geometry
   if (
@@ -79,11 +79,16 @@ export function pointerToDrawingAnchor(
   const time = timeAtIndex(bars, index)
   if (time === null || !Number.isFinite(time)) return null
   let snapped: number | null = null
-  if (magnet) {
+  if (magnetMode !== 'off') {
     const { first, last } = visibleIndexRange(bars.length, viewport, plotWidth)
     if (first <= last) {
       const nearest = Math.max(first, Math.min(last, Math.round(index)))
-      snapped = snapPriceToOHLC(bars[nearest], y, scale)
+      snapped = snapPriceToOHLC(
+        bars[nearest],
+        y,
+        scale,
+        magnetMode === 'strong' ? Number.POSITIVE_INFINITY : 8,
+      )
     }
   }
   const price = snapped ?? scale.fromY(y)

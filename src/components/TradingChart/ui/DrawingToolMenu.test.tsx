@@ -30,6 +30,10 @@ describe('DrawingToolMenu', () => {
       screen.getAllByRole('menuitemradio').map((item) => item.textContent),
     ).toEqual([
       'Trend line',
+      'Arrow line',
+      'Polyline',
+      'Curve',
+      'Double Curve',
       'Horizontal line',
       'Horizontal Ray',
       'Vertical line',
@@ -64,6 +68,24 @@ describe('DrawingToolMenu', () => {
       await screen.findByRole('menuitemradio', { name: 'Extended line' }),
     )
     expect(onSelect).toHaveBeenLastCalledWith('extendedLine')
+    fireEvent.click(trigger)
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Arrow line' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('arrowLine')
+    fireEvent.click(trigger)
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Polyline' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('polyline')
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Curve' }))
+    expect(onSelect).toHaveBeenLastCalledWith('curve')
+    fireEvent.click(trigger)
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Double Curve' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('doubleCurve')
   })
 
   it('shows the active line mode and offers the rectangle shape', async () => {
@@ -101,6 +123,7 @@ describe('DrawingToolMenu', () => {
       'Rectangle',
       'Ellipse',
       'Parallel Channel',
+      'Gann Box',
       "Andrews' Pitchfork",
     ])
     fireEvent.click(
@@ -139,6 +162,23 @@ describe('DrawingToolMenu', () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('pitchfork')
   })
 
+  it('selects Gann Box from Geometric shapes', async () => {
+    const onSelect = vi.fn()
+    render(
+      <DrawingToolMenu
+        group="shapes"
+        tool="cursor"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Gann Box' }),
+    )
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('gannBox')
+  })
+
   it('opens from the keyboard using the shared menu behavior', async () => {
     render(
       <DrawingToolMenu
@@ -153,7 +193,7 @@ describe('DrawingToolMenu', () => {
     expect(
       await screen.findByRole('menu', { name: 'Line drawing tools' }),
     ).toBeInTheDocument()
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(7)
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(11)
   })
 
   it('offers pattern drawings in the Patterns group', async () => {
@@ -215,6 +255,21 @@ describe('DrawingToolMenu', () => {
     const trigger = screen.getByRole('button', { name: 'Annotation tools' })
     fireEvent.click(trigger)
     const text = await screen.findByRole('menuitemradio', { name: 'Text' })
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Brush' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Highlighter' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Callout' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Price Label' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Price Note' }),
+    ).toBeInTheDocument()
     fireEvent.click(text)
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('text')
 
@@ -229,6 +284,29 @@ describe('DrawingToolMenu', () => {
     expect(
       screen.getByRole('button', { name: 'Annotation tools' }),
     ).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Brush' }))
+    expect(onSelect).toHaveBeenLastCalledWith('brush')
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Highlighter' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('highlighter')
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Callout' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('callout')
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Price Label' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('priceLabel')
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Price Note' }),
+    )
+    expect(onSelect).toHaveBeenLastCalledWith('priceNote')
   })
 
   it('offers the four icon markers and tracks the selected marker', async () => {

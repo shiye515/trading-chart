@@ -2,10 +2,15 @@ import {
   createDefaultFibonacciLevels,
   MAX_FIBONACCI_LEVELS,
 } from './drawings/fibonacci.js'
-import type {
-  DrawingObject,
-  DrawingType,
-  FibonacciLevelConfig,
+import {
+  isLineStyleDrawingType,
+  type DrawingObject,
+  type DrawingStyle,
+  type DrawingLinePattern,
+  type DrawingMagnetMode,
+  type LineStyleDrawingType,
+  type DrawingType,
+  type FibonacciLevelConfig,
 } from './drawings/types.js'
 import type { IndicatorConfig } from './indicators/types.js'
 import { INTERVALS, type Interval } from './intervals.js'
@@ -34,12 +39,21 @@ export interface LayoutStateInput {
   showLastPriceLine: boolean
   indicators: readonly IndicatorConfig[]
   drawings: readonly DrawingObject[]
+  magnetMode?: DrawingMagnetMode
+  stayInDrawingMode?: boolean
+  lockAll?: boolean
+  hideAll?: boolean
+  drawingStyleDefaults?: Partial<Record<LineStyleDrawingType, DrawingStyle>>
   comparisonSymbols?: readonly string[]
   indicatorPaneHeightRatios?: readonly number[]
 }
 
 export interface LayoutState extends LayoutStateInput {
   schemaVersion: typeof LAYOUT_SCHEMA_VERSION
+  magnetMode: DrawingMagnetMode
+  stayInDrawingMode: boolean
+  lockAll: boolean
+  hideAll: boolean
   comparisonSymbols: readonly string[]
 }
 
@@ -48,12 +62,17 @@ const PRICE_SCALE_MODES = new Set(['regular', 'percent', 'indexed100', 'log'])
 const PRICE_SCALE_SIDES = new Set(['left', 'right'])
 const DRAWING_TYPES = new Set<DrawingType>([
   'trendLine',
+  'arrowLine',
+  'polyline',
+  'curve',
+  'doubleCurve',
   'horizontalLine',
   'horizontalRay',
   'verticalLine',
   'crossLine',
   'extendedLine',
   'parallelChannel',
+  'gannBox',
   'pitchfork',
   'trianglePattern',
   'headAndShouldersPattern',
@@ -65,6 +84,17 @@ const DRAWING_TYPES = new Set<DrawingType>([
   'rectangle',
   'ellipse',
   'fibonacciFan',
+  'fibonacciArcs',
+  'fibonacciCircles',
+  'fibonacciSpiral',
+  'fibonacciWedge',
+  'brush',
+  'highlighter',
+  'callout',
+  'priceLabel',
+  'priceNote',
+  'gannFan',
+  'fibonacciChannel',
   'fibonacciTimeZones',
   'fibonacciRetracement',
   'text',
@@ -189,6 +219,12 @@ function parseDrawings(value: unknown): DrawingObject[] {
   return value.map((raw) => {
     const drawing = record(raw)
     const style = drawing && record(drawing.style)
+    const lineStyle =
+      drawing &&
+      typeof drawing.type === 'string' &&
+      isLineStyleDrawingType(drawing.type)
+        ? (style?.lineStyle ?? 'solid')
+        : undefined
     assert(
       drawing &&
         typeof drawing.id === 'string' &&
@@ -202,45 +238,63 @@ function parseDrawings(value: unknown): DrawingObject[] {
         style.color.trim() &&
         finite(style.lineWidth) &&
         style.lineWidth > 0 &&
+        (lineStyle === undefined ||
+          lineStyle === 'solid' ||
+          lineStyle === 'dashed' ||
+          lineStyle === 'dotted') &&
         typeof drawing.locked === 'boolean' &&
         typeof drawing.hidden === 'boolean',
       'Saved layout has an invalid drawing object.',
     )
     assert(
-      drawing.type === 'text'
+      drawing.type === 'text' || drawing.type === 'callout'
         ? typeof drawing.text === 'string' && drawing.text.trim().length > 0
-        : drawing.text === undefined,
+        : drawing.type === 'priceNote'
+          ? typeof drawing.text === 'string'
+          : drawing.text === undefined,
       'Saved layout has invalid text annotation content.',
     )
     const expectedAnchorCount =
-      drawing.type === 'elliottCorrectionWave'
+      drawing.type === 'doubleCurve'
         ? 4
-        : drawing.type === 'elliottImpulseWave'
-          ? 6
-          : drawing.type === 'headAndShouldersPattern'
-            ? 5
-            : drawing.type === 'parallelChannel' ||
-                drawing.type === 'pitchfork' ||
-                drawing.type === 'trianglePattern' ||
-                drawing.type === 'doubleTopBottomPattern' ||
-                drawing.type === 'fibonacciExtension'
-              ? 3
-              : drawing.type === 'fixedRangeVolumeProfile'
-                ? 2
-                : drawing.type === 'horizontalLine' ||
-                    drawing.type === 'horizontalRay' ||
-                    drawing.type === 'verticalLine' ||
-                    drawing.type === 'crossLine' ||
-                    drawing.type === 'text' ||
-                    drawing.type === 'anchoredVwap' ||
-                    drawing.type === 'starMarker' ||
-                    drawing.type === 'flagMarker' ||
-                    drawing.type === 'circleMarker' ||
-                    drawing.type === 'arrowMarker'
-                  ? 1
-                  : 2
+        : drawing.type === 'elliottCorrectionWave'
+          ? 4
+          : drawing.type === 'elliottImpulseWave'
+            ? 6
+            : drawing.type === 'headAndShouldersPattern'
+              ? 5
+              : drawing.type === 'parallelChannel' ||
+                  drawing.type === 'pitchfork' ||
+                  drawing.type === 'trianglePattern' ||
+                  drawing.type === 'doubleTopBottomPattern' ||
+                  drawing.type === 'fibonacciExtension' ||
+                  drawing.type === 'fibonacciChannel' ||
+                  drawing.type === 'curve'
+                ? 3
+                : drawing.type === 'fixedRangeVolumeProfile' ||
+                    drawing.type === 'fibonacciCircles' ||
+                    drawing.type === 'fibonacciSpiral' ||
+                    drawing.type === 'fibonacciWedge'
+                  ? 2
+                  : drawing.type === 'horizontalLine' ||
+                      drawing.type === 'horizontalRay' ||
+                      drawing.type === 'verticalLine' ||
+                      drawing.type === 'crossLine' ||
+                      drawing.type === 'priceLabel' ||
+                      drawing.type === 'text' ||
+                      drawing.type === 'anchoredVwap' ||
+                      drawing.type === 'starMarker' ||
+                      drawing.type === 'flagMarker' ||
+                      drawing.type === 'circleMarker' ||
+                      drawing.type === 'arrowMarker'
+                    ? 1
+                    : 2
     assert(
-      drawing.anchors.length === expectedAnchorCount,
+      drawing.type === 'brush' ||
+        drawing.type === 'highlighter' ||
+        drawing.type === 'polyline'
+        ? drawing.anchors.length >= 2
+        : drawing.anchors.length === expectedAnchorCount,
       'Saved layout has the wrong number of drawing anchors.',
     )
     const anchors = drawing.anchors.map((rawAnchor) => {
@@ -251,6 +305,17 @@ function parseDrawings(value: unknown): DrawingObject[] {
       )
       return { time: anchor.time, price: anchor.price }
     })
+    if (drawing.type === 'polyline') {
+      const first = anchors[0]
+      assert(
+        first &&
+          anchors.some(
+            (anchor) =>
+              anchor.time !== first.time || anchor.price !== first.price,
+          ),
+        'Saved Polyline has fewer than two distinct vertices.',
+      )
+    }
     assert(
       drawing.type === 'fibonacciRetracement' ||
         drawing.fibLevels === undefined,
@@ -265,8 +330,18 @@ function parseDrawings(value: unknown): DrawingObject[] {
       id: drawing.id,
       type: drawing.type as DrawingType,
       anchors,
-      style: { color: style.color, lineWidth: style.lineWidth },
-      ...(drawing.type === 'text' ? { text: drawing.text as string } : {}),
+      style: {
+        color: style.color,
+        lineWidth: style.lineWidth,
+        ...(lineStyle === undefined
+          ? {}
+          : { lineStyle: lineStyle as DrawingLinePattern }),
+      },
+      ...(drawing.type === 'text' ||
+      drawing.type === 'callout' ||
+      drawing.type === 'priceNote'
+        ? { text: drawing.text as string }
+        : {}),
       ...(fibLevels === undefined ? {} : { fibLevels }),
       locked: drawing.locked,
       hidden: drawing.hidden,
@@ -296,11 +371,61 @@ function parseIndicatorPaneHeightRatios(value: unknown): number[] | undefined {
   return [...value]
 }
 
+function parseDrawingStyleDefaults(
+  value: unknown,
+): Partial<Record<LineStyleDrawingType, DrawingStyle>> | undefined {
+  if (value === undefined) return undefined
+  const defaults = record(value)
+  assert(defaults, 'Saved layout has invalid drawing style defaults.')
+  const result: Partial<Record<LineStyleDrawingType, DrawingStyle>> = {}
+  for (const [type, rawStyle] of Object.entries(defaults)) {
+    const style = record(rawStyle)
+    assert(
+      isLineStyleDrawingType(type) &&
+        style &&
+        typeof style.color === 'string' &&
+        style.color.trim() &&
+        finite(style.lineWidth) &&
+        style.lineWidth > 0 &&
+        (style.lineStyle === 'solid' ||
+          style.lineStyle === 'dashed' ||
+          style.lineStyle === 'dotted'),
+      'Saved layout has invalid drawing style defaults.',
+    )
+    result[type] = {
+      color: style.color as string,
+      lineWidth: style.lineWidth as number,
+      lineStyle: style.lineStyle as DrawingLinePattern,
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined
+}
+
 function parsePayload(value: unknown): LayoutState {
   const payload = record(value)
   assert(
     payload && payload.schemaVersion === LAYOUT_SCHEMA_VERSION,
     'Saved layout uses an unsupported version.',
+  )
+  const magnetMode = payload.magnetMode
+  const stayInDrawingMode = payload.stayInDrawingMode
+  const lockAll = payload.lockAll
+  const hideAll = payload.hideAll
+  assert(
+    magnetMode === undefined ||
+      magnetMode === 'off' ||
+      magnetMode === 'weak' ||
+      magnetMode === 'strong',
+    'Saved layout has invalid Magnet mode.',
+  )
+  assert(
+    stayInDrawingMode === undefined || typeof stayInDrawingMode === 'boolean',
+    'Saved layout has invalid Stay in drawing mode value.',
+  )
+  assert(
+    (lockAll === undefined || typeof lockAll === 'boolean') &&
+      (hideAll === undefined || typeof hideAll === 'boolean'),
+    'Saved layout has invalid global drawing mode values.',
   )
   assert(
     typeof payload.symbol === 'string' &&
@@ -332,6 +457,9 @@ function parsePayload(value: unknown): LayoutState {
   const indicatorPaneHeightRatios = parseIndicatorPaneHeightRatios(
     payload.indicatorPaneHeightRatios,
   )
+  const drawingStyleDefaults = parseDrawingStyleDefaults(
+    payload.drawingStyleDefaults,
+  )
   return {
     schemaVersion: LAYOUT_SCHEMA_VERSION,
     symbol: payload.symbol,
@@ -350,6 +478,12 @@ function parsePayload(value: unknown): LayoutState {
     showLastPriceLine: payload.showLastPriceLine !== false,
     indicators: parseIndicators(payload.indicators),
     drawings: parseDrawings(payload.drawings),
+    magnetMode: magnetMode === undefined ? 'off' : magnetMode,
+    stayInDrawingMode:
+      stayInDrawingMode === undefined ? false : stayInDrawingMode,
+    lockAll: lockAll === undefined ? false : lockAll,
+    hideAll: hideAll === undefined ? false : hideAll,
+    ...(drawingStyleDefaults === undefined ? {} : { drawingStyleDefaults }),
     comparisonSymbols: parseComparisonSymbols(payload.comparisonSymbols),
     ...(indicatorPaneHeightRatios === undefined
       ? {}
@@ -377,6 +511,11 @@ export function serializeLayoutState(state: LayoutStateInput): string {
     showLastPriceLine: state.showLastPriceLine,
     indicators: state.indicators,
     drawings: state.drawings,
+    magnetMode: state.magnetMode,
+    stayInDrawingMode: state.stayInDrawingMode,
+    lockAll: state.lockAll,
+    hideAll: state.hideAll,
+    drawingStyleDefaults: state.drawingStyleDefaults,
     comparisonSymbols: state.comparisonSymbols ?? [],
     indicatorPaneHeightRatios: state.indicatorPaneHeightRatios,
   })

@@ -252,6 +252,43 @@ export function TrendLineIcon(): ReactElement {
   )
 }
 
+export function PolylineIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="m4 20 7-8 5 4 8-10" />
+      <circle cx={4} cy={20} r={1.5} />
+      <circle cx={11} cy={12} r={1.5} />
+      <circle cx={16} cy={16} r={1.5} />
+      <circle cx={24} cy={6} r={1.5} />
+    </Svg>
+  )
+}
+
+export function CurveIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M4 20c4-1 5-13 11-13s5 10 9 11" />
+      <circle cx={4} cy={20} r={1.5} />
+      <circle cx={15} cy={7} r={1.5} />
+      <circle cx={24} cy={18} r={1.5} />
+    </Svg>
+  )
+}
+
+export function DoubleCurveIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M4 8c4 0 5 8 10 8s6-8 10-8" />
+      <path d="M4 20c4 0 5-8 10-8s6 8 10 8" />
+      <circle cx={4} cy={8} r={1.4} />
+      <circle cx={4} cy={20} r={1.4} />
+      <circle cx={14} cy={14} r={1.4} />
+      <circle cx={24} cy={8} r={1.4} />
+      <circle cx={24} cy={20} r={1.4} />
+    </Svg>
+  )
+}
+
 export function HorizontalLineIcon(): ReactElement {
   return (
     <Svg>
@@ -316,6 +353,54 @@ export function FibonacciIcon(): ReactElement {
   )
 }
 
+export function FibonacciArcsIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 22a7 7 0 0 1 7-7M5 22a12 12 0 0 1 12-12M5 22A17 17 0 0 1 22 5" />
+      <circle cx={5} cy={22} r={1.5} />
+    </Svg>
+  )
+}
+
+export function FibonacciCirclesIcon(): ReactElement {
+  return (
+    <Svg>
+      <circle cx={7} cy={16} r={3} />
+      <circle cx={7} cy={16} r={6} />
+      <circle cx={7} cy={16} r={9} />
+      <path d="M7 16 16 7" />
+    </Svg>
+  )
+}
+
+export function FibonacciSpiralIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 20c2 2 4 1 4-1 0-2-4-2-4 1s5 4 8 1 3-7 0-9-7 0-7 4 5 5 9 3 5-6 3-10" />
+      <circle cx={5} cy={20} r={1.3} />
+    </Svg>
+  )
+}
+
+export function FibonacciWedgeIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 22 22 8M5 22 22 17" />
+      <path d="M5 22a7 7 0 0 1 7-7M5 22a12 12 0 0 1 12-12M5 22A17 17 0 0 1 22 5" />
+      <path d="M5 22 22 5 22 22Z" fill="currentColor" opacity={0.12} />
+    </Svg>
+  )
+}
+
+export function GannFanIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 21 22 21M5 21 22 17M5 21 22 12M5 21 22 7" />
+      <circle cx={5} cy={21} r={1.5} />
+    </Svg>
+  )
+}
+
 export function FibonacciExtensionIcon(): ReactElement {
   return (
     <Svg>
@@ -369,6 +454,15 @@ export function ShapesIcon(): ReactElement {
   )
 }
 
+export function GannBoxIcon(): ReactElement {
+  return (
+    <Svg>
+      <rect x={5} y={5} width={18} height={18} />
+      <path d="M11 5v18M17 5v18M5 11h18M5 17h18" />
+    </Svg>
+  )
+}
+
 export function EllipseIcon(): ReactElement {
   return (
     <Svg>
@@ -389,6 +483,58 @@ export function AnnotationIcon(): ReactElement {
   return (
     <Svg>
       <path d="M5.5 6h17v11.5h-9l-4 4v-4h-4z" />
+    </Svg>
+  )
+}
+
+export function BrushIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M5 20c2-8 3 3 6-7 2-7 2 9 5 0 2-6 2 4 5-3" />
+      <path d="m18.5 5.5 2 2" />
+    </Svg>
+  )
+}
+
+export function HighlighterIcon(): ReactElement {
+  return (
+    <Svg>
+      <path
+        d="M5 19c2-8 3 3 6-7 2-7 2 9 5 0 2-6 2 4 5-3"
+        strokeWidth={4}
+        opacity={0.5}
+      />
+      <path d="m18.5 5.5 2 2" />
+    </Svg>
+  )
+}
+
+export function CalloutIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M8 4h15v13H14l-6 5v-5z" />
+      <path d="M8 17 4 21M13 9h6M13 12h5" />
+    </Svg>
+  )
+}
+
+export function PriceLabelIcon(): ReactElement {
+  return (
+    <Svg>
+      <circle cx={6} cy={19} r={2} />
+      <path d="M8 19h4l3-4h8V6H12L8 11z" />
+      <path d="M14 9h6M14 12h4" />
+    </Svg>
+  )
+}
+
+export function PriceNoteIcon(): ReactElement {
+  return (
+    <Svg>
+      <circle cx={6} cy={20} r={2} />
+      <path d="M8 20h3l3-4h8V5H11l-3 4z" />
+      <path d="M12 9h7M12 12h5" />
+      <path d="M12 16 9 20" />
     </Svg>
   )
 }
@@ -432,6 +578,14 @@ export function ArrowMarkerIcon(): ReactElement {
   return (
     <Svg>
       <path d="M14 23V5M7 12l7-7 7 7" />
+    </Svg>
+  )
+}
+
+export function ArrowLineIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M4 22 22 4M13 4h9v9" />
     </Svg>
   )
 }

@@ -1,12 +1,23 @@
-import type { ReactElement, ReactNode, RefObject } from 'react'
-import type { DrawingTool } from '../drawings/types.js'
+import {
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import type { DrawingMagnetMode, DrawingTool } from '../drawings/types.js'
 import type { ThemeVariables } from '../theme.js'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CursorIcon,
+  FibonacciArcsIcon,
+  FibonacciCirclesIcon,
   FibonacciIcon,
+  FibonacciSpiralIcon,
+  FibonacciWedgeIcon,
   FibonacciExtensionIcon,
+  GannFanIcon,
   HideIcon,
   LockIcon,
   MagnetIcon,
@@ -19,6 +30,7 @@ import {
 import { lightTheme, themeVariables } from '../theme.js'
 import { ToolbarButton } from './ToolbarButton.js'
 import { DrawingToolMenu } from './DrawingToolMenu.js'
+import { Menu, MenuItem } from './Menu.js'
 
 export interface LeftToolbarProps {
   /** Whether the toolbar is collapsed. */
@@ -28,8 +40,8 @@ export interface LeftToolbarProps {
   onOpenObjectTree?: () => void
   tool?: DrawingTool
   onToolChange?: (tool: DrawingTool) => void
-  magnet?: boolean
-  onMagnetChange?: () => void
+  magnetMode?: DrawingMagnetMode
+  onMagnetModeChange?: (mode: DrawingMagnetMode) => void
   lockAll?: boolean
   onLockAllChange?: () => void
   hideAll?: boolean
@@ -63,6 +75,70 @@ function ToolGroup({
   )
 }
 
+function MagnetModeMenu({
+  mode,
+  onChange,
+  variables,
+}: {
+  mode: DrawingMagnetMode
+  onChange?: (mode: DrawingMagnetMode) => void
+  variables: ThemeVariables
+}): ReactElement {
+  const anchorRef = useRef<HTMLButtonElement | null>(null)
+  const [open, setOpen] = useState(false)
+  const label =
+    mode === 'strong'
+      ? 'Magnet mode: Strong Magnet'
+      : mode === 'weak'
+        ? 'Magnet mode: Weak Magnet'
+        : 'Magnet mode: Off'
+  const choices: readonly [DrawingMagnetMode, string][] = [
+    ['off', 'Off'],
+    ['weak', 'Weak Magnet'],
+    ['strong', 'Strong Magnet'],
+  ]
+  return (
+    <>
+      <ToolbarButton
+        ref={anchorRef}
+        label={label}
+        icon={<MagnetIcon />}
+        active={mode !== 'off'}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onKeyDown={(event) => {
+          if (
+            event.key === 'ArrowDown' ||
+            event.key === 'Enter' ||
+            event.key === ' '
+          ) {
+            event.preventDefault()
+            setOpen(true)
+          }
+        }}
+        onClick={() => setOpen((previous) => !previous)}
+      />
+      <Menu
+        open={open}
+        anchorRef={anchorRef}
+        onClose={() => setOpen(false)}
+        label="Magnet mode"
+        variables={variables}
+      >
+        {choices.map(([value, name]) => (
+          <MenuItem
+            key={value}
+            checked={mode === value}
+            onSelect={() => onChange?.(value)}
+          >
+            {name}
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  )
+}
+
 /** Drawing tools, object controls, and the collapsible left toolbar. */
 export function LeftToolbar({
   hidden,
@@ -71,8 +147,8 @@ export function LeftToolbar({
   onOpenObjectTree,
   tool = 'cursor',
   onToolChange,
-  magnet = false,
-  onMagnetChange,
+  magnetMode = 'off',
+  onMagnetModeChange,
   lockAll = false,
   onLockAllChange,
   hideAll = false,
@@ -113,6 +189,42 @@ export function LeftToolbar({
               icon={<FibonacciIcon />}
               active={tool === 'fibonacciFan'}
               onClick={() => onToolChange?.('fibonacciFan')}
+            />
+            <ToolbarButton
+              label="Fibonacci Arcs"
+              icon={<FibonacciArcsIcon />}
+              active={tool === 'fibonacciArcs'}
+              onClick={() => onToolChange?.('fibonacciArcs')}
+            />
+            <ToolbarButton
+              label="Fibonacci Circles"
+              icon={<FibonacciCirclesIcon />}
+              active={tool === 'fibonacciCircles'}
+              onClick={() => onToolChange?.('fibonacciCircles')}
+            />
+            <ToolbarButton
+              label="Fibonacci Spiral"
+              icon={<FibonacciSpiralIcon />}
+              active={tool === 'fibonacciSpiral'}
+              onClick={() => onToolChange?.('fibonacciSpiral')}
+            />
+            <ToolbarButton
+              label="Fibonacci Wedge"
+              icon={<FibonacciWedgeIcon />}
+              active={tool === 'fibonacciWedge'}
+              onClick={() => onToolChange?.('fibonacciWedge')}
+            />
+            <ToolbarButton
+              label="Gann Fan"
+              icon={<GannFanIcon />}
+              active={tool === 'gannFan'}
+              onClick={() => onToolChange?.('gannFan')}
+            />
+            <ToolbarButton
+              label="Fibonacci Channel"
+              icon={<FibonacciIcon />}
+              active={tool === 'fibonacciChannel'}
+              onClick={() => onToolChange?.('fibonacciChannel')}
             />
             <ToolbarButton
               label="Fibonacci Time Zones"
@@ -176,12 +288,10 @@ export function LeftToolbar({
             />
           </ToolGroup>
           <ToolGroup>
-            <ToolbarButton
-              label="Magnet mode"
-              icon={<MagnetIcon />}
-              active={magnet}
-              aria-pressed={magnet}
-              onClick={onMagnetChange}
+            <MagnetModeMenu
+              mode={magnetMode}
+              onChange={onMagnetModeChange}
+              variables={menuVariables}
             />
             <ToolbarButton
               label="Stay in drawing mode"

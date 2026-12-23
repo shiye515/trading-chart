@@ -12,6 +12,10 @@ export interface TextAnnotationDialogProps {
   triggerRef: RefObject<HTMLElement | null>
   variables: ThemeVariables
   initialText?: string
+  title?: string
+  fieldLabel?: string
+  saveLabel?: string
+  allowEmpty?: boolean
   onClose: () => void
   onSave: (text: string) => void
 }
@@ -22,6 +26,10 @@ export function TextAnnotationDialog({
   triggerRef,
   variables,
   initialText = '',
+  title = 'Text annotation',
+  fieldLabel = 'Text',
+  saveLabel = 'Save text',
+  allowEmpty = false,
   onClose,
   onSave,
 }: TextAnnotationDialogProps): ReactElement | null {
@@ -31,13 +39,13 @@ export function TextAnnotationDialog({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const value = text.trim()
-    if (value) onSave(value)
+    if (value || allowEmpty) onSave(value)
   }
 
   return (
     <Dialog
       open
-      title="Text annotation"
+      title={title}
       triggerRef={triggerRef}
       onClose={onClose}
       className="tc-text-annotation-dialog"
@@ -48,11 +56,11 @@ export function TextAnnotationDialog({
         onSubmit={submit}
       >
         <label className="tc-dialog__field">
-          <span>Text</span>
+          <span>{fieldLabel}</span>
           <textarea
             autoFocus
             data-dialog-autofocus
-            aria-label="Text annotation"
+            aria-label={title}
             className="tc-dialog__input tc-text-annotation-dialog__input"
             value={text}
             onChange={(event) => setText(event.currentTarget.value)}
@@ -62,8 +70,8 @@ export function TextAnnotationDialog({
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" disabled={!text.trim()}>
-            Save text
+          <button type="submit" disabled={!allowEmpty && !text.trim()}>
+            {saveLabel}
           </button>
         </div>
       </form>

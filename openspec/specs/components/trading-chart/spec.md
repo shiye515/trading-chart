@@ -814,7 +814,7 @@ When `syncTimeScale` is enabled, activating `Go to latest bar` SHALL broadcast t
 - **THEN** 顶栏与可访问名称仍使用 `X`，图例显示 `Example` 和 `Local`
 
 ### Requirement: 左侧工具栏
-绘图区左侧 SHALL 有宽 52px 的工具栏。自上而下原有分组顺序保持不变；光标进入选择模式，趋势线入口打开趋势线、水平线、Horizontal Ray、垂直线、Cross line、Extended line 和射线类型菜单，几何形状入口打开矩形、椭圆和平行通道类型菜单。Fibonacci retracement 与 Trend-Based Fib Extension SHALL 各自提供独立的绘图入口。对象树固定在底部。绘图对象 SHALL 由工具栏状态或主窗格点击控制，磁吸、保持绘图模式、锁定全部、隐藏全部和清除全部 SHALL 同步反映真实对象状态。工具栏收起及重开 SHALL 保留已创建对象和模式。
+绘图区左侧 SHALL 有宽 52px 的工具栏。自上而下原有分组顺序保持不变；光标进入选择模式，趋势线入口打开趋势线、水平线、Horizontal Ray、垂直线、Cross line、Extended line 和射线类型菜单，几何形状入口打开矩形、椭圆、平行通道、Andrews' Pitchfork 与 Gann Box 类型菜单。Fibonacci retracement、Fibonacci Fan、Fibonacci Arcs、Fibonacci Circles、Fibonacci Spiral、Fibonacci Wedge、Gann Fan、Fibonacci Channel、Fibonacci Time Zones 与 Trend-Based Fib Extension SHALL 各自提供独立的绘图入口。对象树固定在底部。绘图对象 SHALL 由工具栏状态或主窗格点击控制，磁吸、保持绘图模式、锁定全部、隐藏全部和清除全部 SHALL 同步反映真实对象状态。工具栏收起及重开 SHALL 保留已创建对象和模式。
 
 #### Scenario: 工具栏结构
 - **WHEN** 渲染 `TradingChart`
@@ -855,6 +855,34 @@ When `syncTimeScale` is enabled, activating `Go to latest bar` SHALL broadcast t
 #### Scenario: 选择 Trend-Based Fib Extension
 - **WHEN** 激活 Trend-Based Fib Extension 工具按钮
 - **THEN** 工具进入三点绘图模式并显示激活状态
+
+#### Scenario: 选择 Fibonacci Channel
+- **WHEN** 激活 Fibonacci Channel 工具按钮
+- **THEN** 工具进入三点绘图模式并显示激活状态
+
+#### Scenario: 选择 Gann Fan
+- **WHEN** 激活 Gann Fan 工具按钮
+- **THEN** 工具进入双点绘图模式并显示激活状态
+
+#### Scenario: 选择 Gann Box
+- **WHEN** 激活几何形状入口并选择 Gann Box
+- **THEN** 菜单关闭，Gann Box 模式成为活动工具并显示激活状态
+
+#### Scenario: 选择 Fibonacci Arcs
+- **WHEN** 激活 Fibonacci Arcs 工具按钮
+- **THEN** 工具进入双点绘图模式并显示激活状态
+
+#### Scenario: 选择 Fibonacci Circles
+- **WHEN** 激活 Fibonacci Circles 工具按钮
+- **THEN** 工具进入双点绘图模式并显示激活状态
+
+#### Scenario: 选择 Fibonacci Spiral
+- **WHEN** 激活 Fibonacci Spiral 工具按钮
+- **THEN** 工具进入双点绘图模式并显示激活状态
+
+#### Scenario: 选择 Fibonacci Wedge
+- **WHEN** 激活 Fibonacci Wedge 工具按钮
+- **THEN** 工具进入双点绘图模式并显示激活状态
 
 #### Scenario: 光标选择模式
 - **WHEN** 绘图模式中激活 Cursor
@@ -2745,6 +2773,78 @@ TRIX and signal SHALL render as two lines in a separate signed pane with an auto
 - **WHEN** 切换到另一 symbol 或数据源
 - **THEN** 原品种绘图不显示在新图表中
 
+### Requirement: Edit line drawing color and width
+Object Tree SHALL offer a Settings action for Trend line, Arrow line, Polyline, Curve, Double Curve, Horizontal line, Horizontal Ray, Vertical line, Cross line, Extended line and Ray. The editor SHALL show the selected drawing's current color, line width and line pattern and allow setting color, width from 0.5 to 8 CSS pixels, and one of Solid, Dashed or Dotted. Other drawing types SHALL not expose this line-style editor.
+
+#### Scenario: Open line drawing style settings
+- **WHEN** select a supported line drawing in Object Tree and choose Settings
+- **THEN** an accessible editor shows its current color, line width and line pattern
+
+#### Scenario: Keep settings limited to line drawings
+- **WHEN** select Brush, Highlighter, a marker or a non-line shape in Object Tree
+- **THEN** no line color/width/pattern Settings action is offered
+
+#### Scenario: Choose a line pattern
+- **WHEN** choose Dashed or Dotted for a supported line drawing
+- **THEN** each of its line paths renders using that pattern while keeping its color, width and anchors
+
+### Requirement: Save or cancel line drawing style edits
+Saving line drawing settings SHALL update the selected drawing's color, line width and line pattern without changing its anchors or chart view. The style change SHALL create one undoable change and persist through layout save/load. New line drawings and older layouts without a line pattern SHALL use Solid. Cancel SHALL leave the drawing and history unchanged.
+
+#### Scenario: Save a line drawing style
+- **WHEN** change a line's color, width or pattern, then save
+- **THEN** the selected drawing rerenders with the new style, keeps its anchors, and Undo restores the prior style
+
+#### Scenario: Cancel a line drawing style edit
+- **WHEN** change draft style values and cancel
+- **THEN** the drawing and history remain unchanged
+
+#### Scenario: Persist a line drawing style
+- **WHEN** save and reload a layout containing an edited line drawing
+- **THEN** its saved color, line width and pattern are restored
+
+#### Scenario: Load a layout without a line pattern
+- **WHEN** load a layout saved before line patterns were supported
+- **THEN** its line drawings use Solid and retain their saved color, width and anchors
+
+### Requirement: Save a line tool style as a session default
+The line-style editor SHALL let users opt to use the saved color, width and pattern as the default for future drawings of the same supported line tool. The default SHALL apply only within the current chart component instance, SHALL not alter existing drawings or become part of Undo/Redo, and SHALL be stored with a chart layout when that layout is saved.
+
+#### Scenario: Set a default for one line tool
+- **WHEN** save a supported line's style with Use for future drawings of this type enabled
+- **THEN** subsequently committed drawings of that same tool type use the saved color, width and pattern; drawings of other types and existing drawings remain unchanged
+
+#### Scenario: Save a style without changing the default
+- **WHEN** save a line style with Use for future drawings of this type disabled
+- **THEN** only the selected drawing changes and the tool's current default remains unchanged
+
+#### Scenario: Persist defaults in a chart layout
+- **WHEN** save and load a layout after setting a line tool style default
+- **THEN** the restored layout applies that default to subsequently created drawings of the same tool type
+
+#### Scenario: Load a layout without saved defaults
+- **WHEN** load a layout that has no line-tool default field
+- **THEN** current per-tool overrides are cleared and future drawings use built-in defaults
+
+#### Scenario: Restore different defaults from different layouts
+- **WHEN** save two layouts with different defaults for the same line tool and load each layout
+- **THEN** subsequently created lines use the default stored in the currently loaded layout
+
+### Requirement: Reset a line tool session default
+Object Tree SHALL offer an action to clear a supported line tool's default when one exists. Clearing a default SHALL restore the built-in style for subsequent drawings of that tool, SHALL not modify existing drawings, and SHALL be reflected when the chart layout is saved.
+
+#### Scenario: Reset a line tool default
+- **WHEN** clear a supported line tool's default
+- **THEN** future drawings of that type use the built-in theme color, width and Solid pattern while existing drawings keep their styles
+
+#### Scenario: Reset defaults in a saved layout
+- **WHEN** clear a line tool default, save the layout and load it again
+- **THEN** that tool has no saved override and future drawings use its built-in style
+
+#### Scenario: Reset defaults on a new chart instance
+- **WHEN** unmount a chart component and mount a new instance without restoring a layout containing defaults
+- **THEN** no line tool session defaults from the prior instance are applied
+
 ### Requirement: 创建趋势线与射线
 Trend line 和 Ray SHALL 由两个时间/价格锚点确定。按下首点后显示随指针更新的预览，第二次激活确认对象；Escape 取消预览。Trend line 仅连接两锚点，Ray 从第一锚点沿两点方向延伸到当前可视时间右边缘。
 
@@ -2755,6 +2855,76 @@ Trend line 和 Ray SHALL 由两个时间/价格锚点确定。按下首点后显
 #### Scenario: 创建射线和取消预览
 - **WHEN** 选择 Ray 放置第一点后按 Escape
 - **THEN** 不创建对象且清除预览；重新绘制并确认后射线延伸至可视图表右侧
+
+### Requirement: Arrow line drawing
+Line drawing tools and Quick Search SHALL provide Arrow line, distinct from the one-point Arrow marker in Icons. 两个相距至少 2 CSS px 的 UTC/原始价格锚点 SHALL 定义箭线起点和箭头尖端。首点之后，预览 SHALL 跟随指针；第二点 SHALL 提交箭头指向第二锚点的线段，且不改变图表视野。
+
+#### Scenario: 放置 Arrow line
+- **WHEN** 选择 Arrow line，依次放置起点和箭头尖端
+- **THEN** 创建箭头朝向第二锚点的持久线段，除非开启 Stay in drawing mode，否则返回 Cursor
+
+#### Scenario: 取消 Arrow line 预览
+- **WHEN** 放置首点后、放置箭头尖端前按 Escape
+- **THEN** 预览消失，不创建 Arrow line 对象或历史步骤
+
+#### Scenario: 忽略重合的 Arrow line 锚点
+- **WHEN** 确认的箭头尖端距离起点小于 2 CSS px
+- **THEN** 不创建 Arrow line 对象或历史步骤
+
+### Requirement: Arrow line editing and lifecycle
+已提交的 Arrow line SHALL 支持整体移动或分别编辑两个端点；箭头尖端 SHALL 保持在第二锚点。对象 SHALL 遵守现有选择、锁定/隐藏、删除、Undo/Redo、布局持久化和品种/数据源清理行为。
+
+#### Scenario: 编辑 Arrow line 方向
+- **WHEN** 拖动任一端点或线段主体
+- **THEN** 箭线和箭头跟随更新后的原始价格/时间锚点
+
+#### Scenario: 持久化和清理 Arrow line
+- **WHEN** 保存/加载布局、Undo/Redo 变更或切换品种/数据源
+- **THEN** 两个锚点和箭头方向在历史/布局中保留，切换来源时与图表本地绘图一起清除
+
+### Requirement: Curve placement and geometry
+Line drawing tools and Quick Search SHALL provide Curve. Three UTC/raw-price anchors SHALL define the start, end and quadratic control point. Curve SHALL render as a smooth open path without fill. After each anchor, preview SHALL follow the pointer; the third point SHALL commit the curve without changing the chart view.
+
+#### Scenario: Create a Curve
+- **WHEN** select Curve and place a start, end and control point
+- **THEN** a smooth open curve connects the start and end, bending toward the control point
+
+#### Scenario: Preview and cancel a Curve
+- **WHEN** place fewer than three anchors, move the pointer, then press Escape
+- **THEN** the preview follows the pointer and Escape creates no Curve object or history step
+
+### Requirement: Curve editing and lifecycle
+A committed Curve SHALL allow editing its start, end and control point independently and moving the whole curve. The path SHALL recalculate from the three anchors and follow existing lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Edit the Curve control point
+- **WHEN** drag the control-point handle or either endpoint
+- **THEN** the curve updates from the changed anchor while the other anchors remain fixed
+
+#### Scenario: Persist and clear a Curve
+- **WHEN** save/load a layout, undo/redo a change or change symbol/data source
+- **THEN** all three anchors persist through history/layout and the Curve is cleared with chart-local drawings on source changes
+
+### Requirement: Double Curve placement and geometry
+Line drawing tools and Quick Search SHALL provide Double Curve, distinct from the single Curve tool. Four UTC/raw-price anchors SHALL define two shared endpoints and two independent control points. Double Curve SHALL render two smooth open quadratic paths, each using its own control point, without fill. After each anchor, preview SHALL follow the pointer; the fourth point SHALL commit both curves without changing the chart view.
+
+#### Scenario: Create a Double Curve
+- **WHEN** select Double Curve and place two endpoints followed by two control points
+- **THEN** two smooth open curves connect the shared endpoints and bend independently toward their respective control points
+
+#### Scenario: Preview and cancel a Double Curve
+- **WHEN** place fewer than four anchors, move the pointer, then press Escape
+- **THEN** the preview updates from the pending anchors and Escape creates no Double Curve object or history step
+
+### Requirement: Double Curve editing and lifecycle
+A committed Double Curve SHALL allow editing each endpoint and control point independently and moving both curves together. Both paths SHALL recalculate from the four anchors and follow existing lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Edit either Double Curve control point
+- **WHEN** drag one control-point handle or either endpoint
+- **THEN** both paths remain connected at their shared endpoints and the selected curve updates from its changed anchor
+
+#### Scenario: Persist and clear a Double Curve
+- **WHEN** save/load a layout, undo/redo a change or change symbol/data source
+- **THEN** all four anchors persist through history/layout and both curves are cleared with chart-local drawings on source changes
 
 ### Requirement: 创建水平线与矩形
 Horizontal line SHALL 由一次主窗格激活创建并跨越整个价格绘图区。Rectangle SHALL 由相对角的两个时间/价格锚点创建，预览随指针更新。两类对象 SHALL 捕获原始价格值，受价格轴倒置和模式变化影响时不改变价格。
@@ -2869,6 +3039,171 @@ The drawing toolbar and Quick Search SHALL provide Fibonacci Fan. Two UTC/raw-pr
 - **WHEN** select the fan and move its body or either anchor, then undo/redo or save/load a layout
 - **THEN** all rays and labels recalculate from the two anchors and follow existing drawing history and layout behavior
 
+### Requirement: Fibonacci Arcs geometry
+The drawing toolbar and Quick Search SHALL provide Fibonacci Arcs. Two UTC/raw-price anchors SHALL define an origin and trend direction. The tool SHALL draw forward semicircular arcs centered at the origin with radii 38.2%, 50% and 61.8% of the current chart-space distance between anchors; each arc SHALL cross the origin-to-endpoint trend line at its ratio and show the ratio and raw price at that intersection.
+
+#### Scenario: Create rising and falling Fibonacci Arcs
+- **WHEN** place two distinct anchors with rising or falling price direction
+- **THEN** three forward arcs curve from the first anchor and cross the trend line at 38.2%, 50% and 61.8% of its distance
+
+#### Scenario: Recalculate arcs after scale changes
+- **WHEN** pan, zoom, or change the active price-scale mode
+- **THEN** arcs recalculate from unchanged UTC/raw-price anchors and labels remain aligned with their trend-line intersection prices
+
+#### Scenario: Reject coincident anchors
+- **WHEN** both anchors map to the same chart point or contain invalid log-price values
+- **THEN** no Fibonacci Arcs object or history step is created
+
+### Requirement: Fibonacci Arcs preview and lifecycle
+Fibonacci Arcs SHALL store two UTC/raw-price anchors. After the first anchor, preview geometry SHALL follow the pointer; the second anchor SHALL commit the drawing. Escape SHALL cancel an incomplete preview. Users SHALL be able to move the arc set or edit either anchor; arcs and labels SHALL recalculate and follow existing selection, lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Preview, cancel and commit Fibonacci Arcs
+- **WHEN** place an origin, move the pointer to preview an endpoint, press Escape, then place both anchors
+- **THEN** Escape creates no object or history step, and the completed drawing creates one arc set without changing the chart view
+
+#### Scenario: Edit and persist Fibonacci Arcs
+- **WHEN** drag the arc set or either anchor, then undo/redo or save/load a layout
+- **THEN** arcs and labels recalculate from both anchors and follow existing drawing history and layout behavior
+
+### Requirement: Fibonacci Circles drawing
+The drawing toolbar and Quick Search SHALL provide Fibonacci Circles. Two UTC/raw-price anchors SHALL define a circle center and radius reference. The tool SHALL draw full screen-space circles centered at the first anchor with radii 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236 and 4.618 times the anchor distance, with ratio and raw-price labels at each circle's baseline intersection.
+
+#### Scenario: Project the eleven default circles
+- **WHEN** place two distinct anchors
+- **THEN** eleven full circles render, the 1.0 circle passes through the second anchor, and every circle shows its ratio and intersection price
+
+#### Scenario: Follow the active chart scale
+- **WHEN** pan, zoom, or change the active price-scale mode
+- **THEN** circles recalculate from unchanged UTC/raw-price anchors and labels remain at the corresponding baseline intersections
+
+#### Scenario: Reject coincident or invalid log anchors
+- **WHEN** both anchors map to the same chart point or either log-scale anchor has a non-positive price
+- **THEN** no Fibonacci Circles object or history step is created
+
+### Requirement: Fibonacci Circles preview and lifecycle
+Fibonacci Circles SHALL store two UTC/raw-price anchors. After the first anchor, preview geometry SHALL follow the pointer; the second anchor SHALL commit the drawing. Escape SHALL cancel an incomplete preview. Users SHALL be able to move the circle set or edit either anchor; circles and labels SHALL recalculate and follow existing selection, lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Preview, cancel and commit Fibonacci Circles
+- **WHEN** place a center, move the pointer to preview a radius point, press Escape, then place both anchors
+- **THEN** Escape creates no object or history step, and the completed drawing creates one circle set without changing the chart view
+
+#### Scenario: Edit and persist Fibonacci Circles
+- **WHEN** drag the circle set or either anchor, then undo/redo or save/load a layout
+- **THEN** circles and labels recalculate from both anchors and follow existing drawing history and layout behavior
+
+### Requirement: Fibonacci Spiral geometry
+The drawing toolbar and Quick Search SHALL provide Fibonacci Spiral. Two UTC/raw-price anchors SHALL define a center and an initial radius/orientation. The tool SHALL draw a clockwise logarithmic spiral for four full turns from the radius-reference point; the radius SHALL grow by the golden ratio for each quarter-turn. Geometry SHALL be projected through the active chart scales and clipped to the plot.
+
+#### Scenario: Draw a growing Fibonacci Spiral
+- **WHEN** place two distinct anchors
+- **THEN** a clockwise spiral starts at the second anchor, wraps around the first-anchor center, and expands so each quarter-turn radius is about 1.618 times the previous quarter-turn
+
+#### Scenario: Follow chart transforms
+- **WHEN** pan, zoom, change interval or change price-scale mode
+- **THEN** the spiral recalculates from the unchanged UTC/raw-price anchors and remains clipped to the price plot
+
+#### Scenario: Reject coincident or invalid log anchors
+- **WHEN** both anchors map to the same chart point or either log-scale anchor has a non-positive price
+- **THEN** no Fibonacci Spiral object or history step is created
+
+### Requirement: Fibonacci Spiral preview and lifecycle
+Fibonacci Spiral SHALL store two UTC/raw-price anchors. After the first anchor, preview geometry SHALL follow the pointer; the second anchor SHALL commit the spiral. Escape SHALL cancel an incomplete preview. Users SHALL be able to move the spiral or edit either anchor; its curve SHALL recalculate and follow existing selection, lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Preview, cancel and commit Fibonacci Spiral
+- **WHEN** place a center, move the pointer to preview the radius/orientation point, press Escape, then place both anchors
+- **THEN** Escape creates no object or history step, and the completed drawing creates one spiral without changing the chart view
+
+#### Scenario: Edit and persist Fibonacci Spiral
+- **WHEN** drag the spiral body or either anchor, then undo/redo or save/load a layout
+- **THEN** the curve recalculates from both anchors and follows existing drawing history and layout behavior
+
+### Requirement: Fibonacci Wedge geometry
+The drawing toolbar and Quick Search SHALL provide Fibonacci Wedge. Two UTC/raw-price anchors SHALL define an origin and trend direction. The tool SHALL project forward semicircular arcs at ratios 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236 and 4.618 of the anchor distance. Each arc SHALL span 45 degrees on either side of the trend direction. It SHALL draw straight boundaries along those angles and a translucent fill between the outer wedge boundaries.
+
+#### Scenario: Project the default wedge levels
+- **WHEN** place two distinct anchors
+- **THEN** eleven forward arc levels fan out from the origin, the 1.0 level reaches the second anchor, and two trend boundaries frame a filled wedge
+
+#### Scenario: Follow the active chart scale
+- **WHEN** pan, zoom or change the price-scale mode
+- **THEN** the wedge recalculates from unchanged UTC/raw-price anchors and remains clipped to the price plot
+
+#### Scenario: Reject coincident or invalid log anchors
+- **WHEN** both anchors map to the same chart point or either log-scale anchor has a non-positive price
+- **THEN** no Fibonacci Wedge object or history step is created
+
+### Requirement: Fibonacci Wedge preview and lifecycle
+Fibonacci Wedge SHALL store two UTC/raw-price anchors. After the first anchor, preview geometry SHALL follow the pointer; the second anchor SHALL commit the wedge. Escape SHALL cancel an incomplete preview. Users SHALL be able to move the wedge or edit either anchor; its arcs, boundaries and fill SHALL recalculate and follow existing selection, lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Preview, cancel and commit Fibonacci Wedge
+- **WHEN** place an origin, move the pointer to preview the trend endpoint, press Escape, then place both anchors
+- **THEN** Escape creates no object or history step, and the completed drawing creates one wedge without changing the chart view
+
+#### Scenario: Edit and persist Fibonacci Wedge
+- **WHEN** drag the wedge body or either anchor, then undo/redo or save/load a layout
+- **THEN** its arcs, boundaries and fill recalculate from both anchors and follow existing drawing history and layout behavior
+
+### Requirement: Gann Fan angle projection
+The drawing toolbar and Quick Search SHALL provide Gann Fan. Two UTC/raw-price anchors SHALL define an origin and a later calibration point; the second point SHALL define the 1x1 slope in source-bar-index space. The tool SHALL project rays at 1x8, 1x4, 1x3, 1x2, 1x1, 2x1, 3x1, 4x1 and 8x1 through the visible right plot edge, with ratio and target-price labels. Log mode SHALL calculate slopes in log-price space.
+
+#### Scenario: Calibrate the 1x1 ray
+- **WHEN** place the second anchor at a later source-bar index and a different transformed price
+- **THEN** the 1x1 ray passes through that anchor and each other ray starts at the origin with its configured slope multiple
+
+#### Scenario: Project rising and falling fans
+- **WHEN** the calibration price is above or below the origin on the active scale
+- **THEN** the rays project in the corresponding direction, with larger ratios producing steeper slopes
+
+#### Scenario: Respect the active price scale
+- **WHEN** create or view a Gann Fan in linear, percentage, indexed or logarithmic mode
+- **THEN** linear modes use raw-price distance and log mode uses log-price distance; invalid non-positive log anchors or non-finite projected prices do not render
+
+#### Scenario: Reject degenerate calibration
+- **WHEN** the second anchor maps to the origin's bar index, is not later, or has no finite non-zero transformed price difference
+- **THEN** no Gann Fan object or history step is created
+
+### Requirement: Gann Fan preview and lifecycle
+Gann Fan SHALL store two UTC/raw-price anchors. After the first anchor, the preview SHALL follow the pointer; the second anchor SHALL commit the fan. Escape SHALL cancel an incomplete preview. Users SHALL be able to move the fan or edit either anchor; the rays and labels SHALL recalculate and follow existing selection, lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Preview, cancel and commit a Gann Fan
+- **WHEN** place the origin, move the pointer to preview the calibration point, press Escape, and then place both anchors
+- **THEN** Escape creates no object or history step, and the completed tool creates one fan without changing the view
+
+#### Scenario: Edit and persist Gann Fan anchors
+- **WHEN** drag the fan body or either anchor, then undo/redo or save/load the layout
+- **THEN** all rays and labels recalculate from both anchors and preserve the existing drawing history and layout behavior
+
+### Requirement: Fibonacci Channel drawing
+The drawing toolbar and Quick Search SHALL provide Fibonacci Channel. Three UTC/raw-price anchors SHALL define a baseline and a signed offset: the first two anchors SHALL have distinct increasing times, and the third SHALL define the offset from the baseline at its time. The tool SHALL draw parallel projected levels at ratios 0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618 and 2.618 from the baseline through the visible right plot edge, with ratio and target-price labels. In log mode, baseline and offset calculations SHALL use log-price space.
+
+#### Scenario: Preview and commit a Fibonacci Channel
+- **WHEN** select Fibonacci Channel, place two baseline anchors and then an offset anchor
+- **THEN** previews follow each stage and the third anchor commits one channel with all configured levels and labels
+
+#### Scenario: Project levels through the offset anchor
+- **WHEN** the third anchor is a finite non-zero offset from the baseline
+- **THEN** ratio 0 follows the baseline and ratio 1 passes through the third anchor time and price; higher ratios extend proportionally in the same direction
+
+#### Scenario: Reject a degenerate channel
+- **WHEN** the baseline anchors share a time, a required anchor is invalid, or the offset is zero
+- **THEN** no channel object is committed and no history step is added
+
+#### Scenario: Respect linear and logarithmic price modes
+- **WHEN** create or view a Fibonacci Channel in a linear, percentage, indexed or logarithmic price mode
+- **THEN** each level stays parallel in the active transformed price space; invalid non-positive log levels are omitted
+
+#### Scenario: Cancel an incomplete channel
+- **WHEN** place fewer than three anchors and press Escape
+- **THEN** preview and handles are cleared and no channel object or history step is created
+
+#### Scenario: Move or edit channel anchors
+- **WHEN** drag the channel body or any of its three handles
+- **THEN** the body move translates all anchors and a handle move updates its corresponding anchor and recalculates all levels
+
+#### Scenario: Persist and clear a channel
+- **WHEN** undo/redo, save/load a layout, or change symbol/data source
+- **THEN** history and layouts preserve all three anchors and channel state, and symbol/source changes clear the drawing with other chart-local drawings
+
 ### Requirement: Fibonacci Time Zones drawing
 The drawing toolbar and Quick Search SHALL provide Fibonacci Time Zones. Two UTC/time-price anchors SHALL define a start bar index and a signed bar-index interval; anchor prices SHALL position the handles but SHALL NOT affect zone positions. The tool SHALL project labeled vertical guides at Fibonacci indices 0, 1, 2, 3, 5, 8, 13, 21, 34, 55 and 89 from the start, following the interval direction.
 
@@ -2933,6 +3268,36 @@ Geometric shapes SHALL provide a Parallel Channel tool. The first two UTC/raw-pr
 #### Scenario: Parallel Channel lifecycle
 - **WHEN** lock/hide/delete, undo/redo, save/load a layout or change symbol/data source
 - **THEN** the channel follows existing drawing-object state, history, layout and cleanup behavior
+
+### Requirement: Gann Box price and time grid
+Geometric shapes and Quick Search SHALL provide Gann Box. Two UTC/raw-price anchors SHALL define opposite box corners. The box SHALL draw horizontal price levels and vertical source-bar time levels at ratios 0, 1/8, 1/4, 3/8, 1/2, 5/8, 3/4, 7/8 and 1, with ratio labels and target prices on price levels. Linear price modes SHALL interpolate raw price; log mode SHALL interpolate log price.
+
+#### Scenario: Draw eight equal partitions
+- **WHEN** create a Gann Box with two anchors on different source-bar indices and different prices
+- **THEN** its boundary plus seven internal levels divide both time and price ranges into eight equal sections
+
+#### Scenario: Respect active price and time scales
+- **WHEN** view the box in linear, percentage, indexed or logarithmic price mode or another chart interval
+- **THEN** price levels follow the active price transform and time levels follow the anchors' fractional source-bar index distance
+
+#### Scenario: Preserve ratio direction for reverse corners
+- **WHEN** the second corner is earlier or lower than the first
+- **THEN** the rectangle is normalized for display while level ratios still progress from the first anchor toward the second
+
+#### Scenario: Reject a degenerate box
+- **WHEN** both anchors map to the same source-bar index, have the same transformed price, contain invalid values, or use non-positive prices in log mode
+- **THEN** no Gann Box object or history step is created
+
+### Requirement: Gann Box preview and lifecycle
+Gann Box SHALL store two UTC/raw-price anchors. After the first click, its preview SHALL follow the pointer; the second click SHALL commit the box. Escape SHALL cancel an incomplete preview. Users SHALL be able to move the box or edit either corner; its grid and labels SHALL recalculate and follow existing selection, lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Preview, cancel and commit a Gann Box
+- **WHEN** place one corner, move the pointer, press Escape, and then place both corners
+- **THEN** preview follows the pointer, Escape creates no object or history step, and the completed box commits without changing the chart view
+
+#### Scenario: Edit and persist Gann Box corners
+- **WHEN** drag the box body or either corner, then undo/redo or save/load the layout
+- **THEN** the box translates or updates the moved corner and its grid, while history and layout preserve both anchors
 
 ### Requirement: Triangle pattern drawing
 Patterns SHALL provide Triangle and Head and Shoulders tools. Triangle SHALL use exactly three UTC/raw-price anchors, preview as points are placed and render a closed outline after the third point. Head and Shoulders SHALL use exactly five anchors in left shoulder, left neckline, head, right neckline and right shoulder order; its open outline connects the pivots and a dashed neckline connects the two neckline anchors. Both drawings SHALL support anchor editing, whole-object movement, lock, hide, delete, history and layout persistence according to the drawing lifecycle.
@@ -3052,6 +3417,177 @@ Annotation tools 菜单 SHALL 提供 Text 工具。Text 模式下在价格绘图
 #### Scenario: 文字注释随品种生命周期清理
 - **WHEN** 切换品种或数据源
 - **THEN** 当前图表实例的文字注释按既有绘图生命周期清除
+
+### Requirement: Callout annotation placement
+Annotation tools and Quick Search SHALL provide Callout. Two UTC/raw-price anchors SHALL define a pointer target and the text box's upper-left position. After the second anchor, a plain-text editor SHALL open; saving non-empty text SHALL create a callout with a connector from the target to the nearest text-box edge. Cancelling or saving empty text SHALL create no object.
+
+#### Scenario: Select and place a Callout
+- **WHEN** select Callout and place a target point followed by a text-box point
+- **THEN** the text editor opens and saving non-empty text creates a connected callout without changing the chart view
+
+#### Scenario: Cancel or save empty Callout text
+- **WHEN** close the editor or leave its text empty
+- **THEN** no Callout object or history step is created and the chart returns to Cursor
+
+#### Scenario: Keep the text box separate from its target
+- **WHEN** place the second anchor away from the first
+- **THEN** the text box stays at the second anchor and a connector visibly joins it to the first anchor
+
+### Requirement: Callout editing and lifecycle
+A committed Callout SHALL expose text editing from Object Tree and allow movement of the whole object or editing of either anchor. It SHALL follow existing selection, lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Edit Callout text and anchors
+- **WHEN** edit text in Object Tree or drag the Callout body or either anchor
+- **THEN** the text, box position and connector update while the other anchor remains unchanged
+
+#### Scenario: Persist and clear Callout
+- **WHEN** save/load a layout, undo/redo a change or change symbol/data source
+- **THEN** the Callout preserves both anchors and text through history/layout and is cleared with chart-local drawings on source changes
+
+### Requirement: Brush freehand path
+Annotation tools SHALL provide Brush through the drawing toolbar and Quick Search. Pressing on the price plot SHALL begin one freehand path; pointer movement while pressed SHALL append time/raw-price points, and releasing SHALL commit a single path. The path SHALL render as a continuous stroke using the active price scale and SHALL be clipped to the price plot.
+
+#### Scenario: Select Brush
+- **WHEN** open Annotation tools and choose Brush
+- **THEN** the menu closes and Brush becomes the active drawing tool
+
+#### Scenario: Draw a freehand Brush path
+- **WHEN** press, move across several chart locations and release
+- **THEN** one continuous Brush path follows the sampled time/raw-price positions
+
+#### Scenario: Ignore a click or tiny stroke
+- **WHEN** press and release without moving at least 8 CSS pixels
+- **THEN** no Brush object or history step is created
+
+#### Scenario: Follow viewport and scale changes
+- **WHEN** pan, zoom, change interval or change price-scale mode
+- **THEN** the Brush path remains attached to its stored UTC/raw-price points and clipped to the price plot
+
+### Requirement: Brush preview and lifecycle
+While a Brush pointer is pressed, the chart SHALL preview the current sampled path. Escape or pointer cancellation SHALL discard an unfinished path without creating history. Brush SHALL be selectable and movable as one object, and SHALL follow existing lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior. After commit, the chart SHALL return to Cursor unless Stay in drawing mode is enabled.
+
+#### Scenario: Preview and cancel a Brush stroke
+- **WHEN** press and move the pointer, then press Escape or cancel the pointer gesture before release
+- **THEN** the preview disappears and no Brush object or history step remains
+
+#### Scenario: Edit and persist a Brush path
+- **WHEN** drag a committed Brush body, then undo/redo or save/load the layout
+- **THEN** all path points move together and history/layout preserve the path and drawing style
+
+#### Scenario: Return to Cursor after committing Brush
+- **WHEN** release a valid Brush stroke with Stay in drawing mode disabled, then enable Stay in drawing mode and release another stroke
+- **THEN** the first commit selects Cursor while the second keeps Brush active
+
+### Requirement: Highlighter translucent freehand path
+Annotation tools SHALL provide Highlighter through the drawing toolbar and Quick Search. Pressing on the price plot SHALL begin one freehand path; pointer movement while pressed SHALL append UTC/raw-price points at the same sampling interval as Brush, and release SHALL commit one path when total movement reaches 8 CSS pixels. Highlighter SHALL render as a wide 8 CSS-pixel stroke at 35% opacity using the current drawing color and SHALL clip to the price plot.
+
+#### Scenario: Select Highlighter
+- **WHEN** open Annotation tools and choose Highlighter
+- **THEN** the menu closes and Highlighter becomes the active drawing tool
+
+#### Scenario: Draw a translucent highlight
+- **WHEN** press, move across several chart locations and release
+- **THEN** one wide translucent stroke follows the sampled time/raw-price positions while chart data remains visible beneath it
+
+#### Scenario: Ignore a click or tiny stroke
+- **WHEN** press and release without moving at least 8 CSS pixels
+- **THEN** no Highlighter object or history step is created
+
+#### Scenario: Follow viewport and scale changes
+- **WHEN** pan, zoom, change interval or change price-scale mode
+- **THEN** the Highlighter remains attached to stored UTC/raw-price points and clipped to the price plot
+
+### Requirement: Highlighter preview and lifecycle
+While a Highlighter pointer is pressed, the chart SHALL preview its translucent path. Escape or pointer cancellation SHALL discard an unfinished path without creating history. A committed Highlighter SHALL be selectable and movable as one object, and SHALL follow existing lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior. After commit, the chart SHALL return to Cursor unless Stay in drawing mode is enabled.
+
+#### Scenario: Preview and cancel a Highlighter stroke
+- **WHEN** press and move the pointer, then press Escape or cancel before release
+- **THEN** the preview disappears and no Highlighter object or history step remains
+
+#### Scenario: Edit and persist a Highlighter path
+- **WHEN** drag a committed Highlighter body, then undo/redo or save/load the layout
+- **THEN** all sampled points move together and history/layout preserve the path and style
+
+#### Scenario: Return to Cursor after committing Highlighter
+- **WHEN** release a valid Highlighter stroke with Stay in drawing mode disabled, then enable Stay in drawing mode and release another stroke
+- **THEN** the first commit selects Cursor while the second keeps Highlighter active
+
+### Requirement: Polyline placement and completion
+Line drawing tools and Quick Search SHALL provide Polyline, distinct from freehand Brush. A Polyline SHALL be an open path of at least two distinct UTC/raw-price vertices. Each click SHALL add a vertex, and preview SHALL extend from the last confirmed vertex to the pointer.
+
+#### Scenario: Add vertices and preview a Polyline
+- **WHEN** select Polyline, place successive vertices and move the pointer
+- **THEN** confirmed segments remain connected and the next segment follows the pointer
+
+### Requirement: Polyline completion
+Double-click, touch double-tap or Enter SHALL finish an open Polyline without duplicating its final vertex. Escape SHALL cancel an unfinished path. Attempting to finish with fewer than two distinct vertices SHALL create no object or history step. Completion SHALL not change the chart view and SHALL return Cursor unless Stay in drawing mode is enabled.
+
+#### Scenario: Finish a Polyline
+- **WHEN** double-click, touch double-tap or press Enter after placing at least two distinct vertices
+- **THEN** one open Polyline is committed with no duplicate final vertex
+
+#### Scenario: Cancel or finish without enough vertices
+- **WHEN** press Escape, or try to finish with fewer than two distinct vertices
+- **THEN** no Polyline object or history step is created
+
+### Requirement: Polyline editing and lifecycle
+A committed Polyline SHALL allow editing each vertex independently and moving the whole path. Its segments SHALL stay connected through edits. Polyline SHALL follow existing lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Edit a Polyline vertex or body
+- **WHEN** drag a vertex handle or the path body
+- **THEN** the chosen vertex or all vertices move while the path stays connected
+
+#### Scenario: Persist and clear a Polyline
+- **WHEN** save/load a layout, undo/redo a change or change symbol/data source
+- **THEN** the ordered vertices persist through history/layout and the path is cleared with chart-local drawings on source changes
+
+### Requirement: Price Label placement and formatting
+Annotation tools and Quick Search SHALL provide Price Label. A single click on the price plot SHALL create one drawing at that UTC/raw-price anchor without opening a text editor or changing the chart view. The drawing SHALL show the anchor's value using the same active-scale and effective-precision formatting as the primary price-axis labels in a compact box linked to a point marker at the exact anchor.
+
+#### Scenario: Place a Price Label
+- **WHEN** select Price Label and click a chart point
+- **THEN** a persistent boxed value and point marker linked to the selected UTC/raw-price appear without changing the view
+
+#### Scenario: Follow price formatting changes
+- **WHEN** change the primary price-scale mode or effective price precision
+- **THEN** the label value updates using the same formatting as the primary price axis while its raw anchor remains unchanged
+
+### Requirement: Price Label editing and lifecycle
+A committed Price Label SHALL be selectable, movable as one object and editable at its anchor. It SHALL follow existing lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Move and edit a Price Label
+- **WHEN** drag the label body or its anchor
+- **THEN** the label and point marker move together while preserving one editable raw-price/time anchor
+
+#### Scenario: Persist and clear a Price Label
+- **WHEN** save/load a layout, undo/redo a change or change symbol/data source
+- **THEN** the Price Label preserves its anchor through history/layout and is cleared with chart-local drawings on source changes
+
+### Requirement: Price Note placement and content
+Annotation tools and Quick Search SHALL provide Price Note. Two UTC/raw-price anchors SHALL define the exact price point and the upper-left position of a separate label box. After the second point, a plain-text editor SHALL open. Saving any note, including an empty note, SHALL create a Price Note whose box always shows the formatted anchor price and then any custom note text; Cancel SHALL create no object.
+
+#### Scenario: Place a Price Note with an explanation
+- **WHEN** select Price Note, place a price point and a separate label-box point, enter a note and save
+- **THEN** the label shows the formatted price and note in a connected box without changing the chart view
+
+#### Scenario: Save a Price Note without custom text
+- **WHEN** place both points and save with the note field empty
+- **THEN** a connected Price Note still appears and shows the formatted anchor price alone
+
+#### Scenario: Cancel Price Note placement
+- **WHEN** close the note editor before saving
+- **THEN** no Price Note object or history step is created and the chart returns to Cursor
+
+### Requirement: Price Note editing and lifecycle
+A committed Price Note SHALL expose custom-note editing from Object Tree, including clearing the note while retaining the automatic price. Moving the whole object or editing either anchor SHALL keep the price and optional note connected. The automatic price SHALL follow primary-axis formatting changes. Price Note SHALL follow existing lock/hide, delete, undo/redo, layout persistence and symbol/data-source cleanup behavior.
+
+#### Scenario: Edit the optional Price Note text
+- **WHEN** edit the note in Object Tree or save an empty note
+- **THEN** the custom note changes or clears while the formatted anchor price remains visible
+
+#### Scenario: Persist and clear Price Note
+- **WHEN** save/load a layout, undo/redo a change, change price precision/scale mode or change symbol/data source
+- **THEN** the Price Note preserves both anchors and optional note through history/layout, updates price formatting and clears with chart-local drawings on source changes
 
 ### Requirement: Price range 测量绘图
 Prediction and measurement tools 菜单 SHALL 提供 Price range 工具。拖动两个时间/价格锚点 SHALL 创建一个持久的半透明矩形测量对象，显示有符号价格差、百分比变化、经过的 K 线间隔数和时间跨度；视野不变。Price range SHALL 使用原始价格锚点，宽、高均达到 8 CSS 像素后才创建对象，支持选择、移动、改点、锁定/隐藏、删除、Undo/Redo 和布局保存/恢复；新测量 SHALL 替换当前 Price range 对象。
@@ -3214,6 +3750,29 @@ Icons 菜单 SHALL 提供 Star、Flag、Circle、Arrow 四种原生图标标记�
 - **WHEN** 保存/加载含 Arrow 标记的布局，随后切换品种或数据源
 - **THEN** 布局恢复 Arrow 类型与锚点，切换品种或数据源后旧标记清除
 
+### Requirement: 将 Stay in drawing mode 随 chart layout 保存
+每个 chart layout SHALL 保存 Stay in drawing mode 的开关状态，并在加载时恢复。缺少该字段的旧布局 SHALL 恢复为关闭。加载布局 SHALL 不恢复当前激活的绘图工具；开关恢复后，用户选中工具并完成绘图时，工具 SHALL 按已恢复的开关状态决定继续激活或返回 Cursor。
+
+#### Scenario: 恢复开启状态
+- **WHEN** 保存开启 Stay in drawing mode 的布局、关闭该选项后再加载布局，并选择工具完成一次绘图
+- **THEN** 开关恢复为开启，工具完成绘图后继续保持激活
+
+#### Scenario: 恢复关闭状态
+- **WHEN** 保存关闭 Stay in drawing mode 的布局、开启该选项后再加载布局，并选择工具完成一次绘图
+- **THEN** 开关恢复为关闭，工具完成绘图后返回 Cursor
+
+#### Scenario: 加载缺少该字段的旧布局
+- **WHEN** 加载未包含 Stay in drawing mode 字段的旧布局
+- **THEN** 该选项为关闭，绘图工具完成对象后返回 Cursor
+
+#### Scenario: 不同布局独立保存该选项
+- **WHEN** 分别保存开启和关闭该选项的两个布局并依次加载
+- **THEN** 每个布局恢复各自保存的开关状态
+
+#### Scenario: 拒绝无效的已保存值
+- **WHEN** 加载 Stay in drawing mode 字段不是布尔值的布局
+- **THEN** 布局被拒绝，当前图表状态保持不变
+
 ### Requirement: Bar Replay data visibility
 Bar Replay SHALL start at the leftmost currently visible primary bar and hide all later primary bars while replay is active. Indicators and comparison series SHALL not expose values later than the replay cursor. Exiting replay SHALL restore the full loaded series and the viewport captured on entry. Replay SHALL be disabled when fewer than two bars are loaded.
 
@@ -3287,16 +3846,59 @@ When Bar Replay is active and the plot has keyboard focus, unmodified `ArrowLeft
 - **THEN** 该对象删除且对象树同步移除
 
 ### Requirement: 磁吸与批量对象状态
-磁吸 SHALL 将创建或编辑锚点吸附到容差范围内像素距离最近的可见 K 线开、高、低、收值；容差范围无值时保留指针处价格。锁定全部、隐藏全部和清除全部 SHALL 分别切换对应对象状态或删除全部对象。
+绘图工具栏 SHALL 提供 Off、Weak Magnet 和 Strong Magnet。Off 保留指针价格；Weak SHALL 在最近可见 bar 的 OHLC 值距离不超过 8 CSS px 时，将创建或编辑的锚点吸附到像素距离最近的 OHLC 价格；Strong SHALL 忽略垂直距离并吸附到最近可见 bar 中像素距离最近的 OHLC 价格。整体移动绘图对象 SHALL 保留平移行为。Lock all、hide all 和 clear all SHALL 保留现有对象状态行为。每个 chart layout SHALL 保存当前 Magnet mode 并在加载时恢复；旧布局缺少该字段时 SHALL 使用 Off。加载的模式影响后续锚点创建与编辑，不修改已有绘图对象。
 
 #### Scenario: OHLC 磁吸
-- **WHEN** 磁吸开启且锚点接近一根 K 线的高价
-- **THEN** 价格锚定到该 K 线高价；关闭磁吸时可用任意光标价格
+- **WHEN** Weak Magnet 已启用，且锚点在可见 bar 的 high 8 CSS px 内被放置或编辑
+- **THEN** 其价格锚定到 high；若容差内没有 OHLC 值，则保留指针价格
+
+#### Scenario: Strong Magnet 忽略指针距离
+- **WHEN** Strong Magnet 已启用，且锚点远离最近可见 bar 的 OHLC 价格被放置或编辑
+- **THEN** 其价格锚定到最近可见 bar 中像素距离最近的 Open、High、Low 或 Close
+
+#### Scenario: Magnet Off 保留自由放置
+- **WHEN** Magnet Off 已启用，且锚点被放置或编辑
+- **THEN** 其价格跟随指针且不进行 OHLC 吸附
 
 #### Scenario: 批量控制
-- **WHEN** 执行隐藏全部后再显示全部并清除全部
-- **THEN** 对象依次隐藏、恢复可见，最后主图及对象树均为空
+- **WHEN** 隐藏所有绘图对象，再显示全部并执行 clear all
+- **THEN** 对象先被隐藏、随后恢复可见，最后从主图和 Object Tree 中移除
 
+#### Scenario: 从已保存的布局恢复 Magnet mode
+- **WHEN** 保存 Strong Magnet 布局、切换为 Off 后再加载该布局
+- **THEN** 选择状态恢复为 Strong Magnet，后续创建或编辑的锚点使用 Strong Magnet 吸附
+
+#### Scenario: 加载未保存 Magnet mode 的布局
+- **WHEN** 加载省略 Magnet mode 字段的旧版布局
+- **THEN** Magnet mode 为 Off，锚点跟随指针且不进行 OHLC 吸附
+
+#### Scenario: 不同布局各自保存 Magnet mode
+- **WHEN** 分别用 Weak Magnet 和 Strong Magnet 保存两个布局并依次加载
+- **THEN** 每个布局恢复各自保存的模式
+
+#### Scenario: 拒绝无效的已保存 Magnet mode
+- **WHEN** 加载包含 Off、Weak Magnet、Strong Magnet 以外值的布局
+- **THEN** 布局被拒绝，当前图表状态保持不变
+
+
+### Requirement: 随 chart layout 持久化全局 Lock all 和 Hide all 状态
+每个 chart layout SHALL 分别保存 Lock all 与 Hide all 开关状态，并在加载时恢复。缺少对应字段的旧布局 SHALL 对该开关使用 false。恢复全局开关不得改写绘图对象各自的 locked/hidden 状态。
+
+#### Scenario: 恢复混合的全局模式
+- **WHEN** 保存 Lock all 开启、Hide all 关闭的布局，然后切换两个开关并加载该布局
+- **THEN** Lock all 恢复为开启，Hide all 恢复为关闭，绘图对象的 locked/hidden 状态保持原值
+
+#### Scenario: 加载缺少全局模式字段的旧布局
+- **WHEN** 加载未包含 Lock all 或 Hide all 字段的旧布局
+- **THEN** 缺少字段对应的开关为关闭，绘图对象自身状态按布局内容恢复
+
+#### Scenario: 不同布局独立保存全局模式
+- **WHEN** 保存两个具有不同 Lock all/Hide all 组合的布局并依次加载
+- **THEN** 每个布局恢复各自保存的组合，且不串到兄弟布局
+
+#### Scenario: 拒绝无效的全局模式字段
+- **WHEN** 加载 Lock all 或 Hide all 字段不是布尔值的布局
+- **THEN** 布局被拒绝，当前图表状态保持不变
 
 ### Requirement: Clear all drawings feedback and cleanup
 The Remove all drawing tools toolbar action SHALL be disabled with a specific no-drawings explanation when the chart has no drawing objects. Clearing from the toolbar, chart context menu or Quick Search SHALL remove all objects and selection, cancel pending drawing previews and rectangle placement, request a redraw, and remain reversible as one undo step.

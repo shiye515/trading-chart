@@ -30,6 +30,7 @@ import {
   serializeLayoutState,
   type LayoutStateInput,
 } from './layoutState.js'
+import { quadraticCurvePointsFor } from './drawings/curve.js'
 import type { ChartLayoutRecord, LayoutStorage } from './layouts.js'
 import type {
   IndicatorTemplateRecord,
@@ -2933,6 +2934,87 @@ describe('TradingChart chrome', () => {
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
       key: 'Escape',
     })
+
+    openSearch()
+    fireEvent.change(await searchInput(), { target: { value: 'fib channel' } })
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Fibonacci Channel' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull(),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Fibonacci Channel' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    openSearch()
+    fireEvent.change(await searchInput(), { target: { value: 'gann' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'Gann Fan' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull(),
+    )
+    expect(screen.getByRole('button', { name: 'Gann Fan' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    openSearch()
+    fireEvent.change(await searchInput(), { target: { value: 'gann box' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'Gann Box' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull(),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Geometric shapes' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    openSearch()
+    fireEvent.change(await searchInput(), { target: { value: 'fib arcs' } })
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Fibonacci Arcs' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull(),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Fibonacci Arcs' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    openSearch()
+    fireEvent.change(await searchInput(), { target: { value: 'fib circles' } })
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Fibonacci Circles' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull(),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Fibonacci Circles' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    openSearch()
+    fireEvent.change(await searchInput(), { target: { value: 'fib spiral' } })
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Fibonacci Spiral' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull(),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Fibonacci Spiral' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    openSearch()
+    fireEvent.change(await searchInput(), { target: { value: 'fib wedge' } })
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Fibonacci Wedge' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull(),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Fibonacci Wedge' }),
+    ).toHaveAttribute('aria-pressed', 'true')
 
     openSearch()
     fireEvent.change(await searchInput(), { target: { value: 'Go to date' } })
@@ -8670,6 +8752,12 @@ describe('TradingChart chrome', () => {
       'Trend line',
       'Fibonacci retracement',
       'Fibonacci Fan',
+      'Fibonacci Arcs',
+      'Fibonacci Circles',
+      'Fibonacci Spiral',
+      'Fibonacci Wedge',
+      'Gann Fan',
+      'Fibonacci Channel',
       'Fibonacci Time Zones',
       'Trend-Based Fib Extension',
       'Patterns',
@@ -8679,14 +8767,14 @@ describe('TradingChart chrome', () => {
       'Icons',
       'Measure',
       'Zoom in',
-      'Magnet mode',
+      'Magnet mode: Off',
       'Stay in drawing mode',
       'Lock all drawing tools',
       'Hide all drawing tools',
       'Remove all drawing tools',
       'Object tree',
     ])
-    for (const index of [17]) {
+    for (const index of [23]) {
       expect(buttons[index]).toHaveAttribute('aria-disabled', 'true')
       expect(buttons[index]).toHaveAttribute('tabindex', '-1')
     }
@@ -8707,7 +8795,13 @@ describe('TradingChart chrome', () => {
     expect(buttons[14]).not.toHaveAttribute('aria-disabled')
     expect(buttons[15]).not.toHaveAttribute('aria-disabled')
     expect(buttons[16]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[17]).not.toHaveAttribute('aria-disabled')
     expect(buttons[18]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[19]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[20]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[21]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[22]).not.toHaveAttribute('aria-disabled')
+    expect(buttons[24]).not.toHaveAttribute('aria-disabled')
   })
 
   it('creates a persistent Price range and ignores degenerate drags', async () => {
@@ -9292,6 +9386,2341 @@ describe('TradingChart chrome', () => {
       'aria-disabled',
       'true',
     )
+  })
+
+  it('opens Callout text after two anchors and commits only saved text', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const chooseCallout = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Callout' }),
+      )
+    }
+    const placeCalloutAnchors = async () => {
+      fireEvent.pointerDown(overlay, {
+        pointerId: 41,
+        button: 0,
+        clientX: 180,
+        clientY: 170,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: 41,
+        button: 0,
+        clientX: 180,
+        clientY: 170,
+      })
+      fireEvent.pointerMove(overlay, { clientX: 420, clientY: 300 })
+      await waitFor(() =>
+        expect(
+          lastFrame(context).some(
+            (call) => call.op === 'fillText' && call.args[0] === 'Callout',
+          ),
+        ).toBe(true),
+      )
+      fireEvent.pointerDown(overlay, {
+        pointerId: 42,
+        button: 0,
+        clientX: 420,
+        clientY: 300,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: 42,
+        button: 0,
+        clientX: 420,
+        clientY: 300,
+      })
+    }
+
+    await chooseCallout()
+    await placeCalloutAnchors()
+    const canceledDialog = await screen.findByRole('dialog', {
+      name: 'Callout text',
+    })
+    fireEvent.click(
+      within(canceledDialog).getByRole('button', { name: 'Cancel' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Callout text' })).toBeNull(),
+    )
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await chooseCallout()
+    await placeCalloutAnchors()
+    const saveDialog = await screen.findByRole('dialog', {
+      name: 'Callout text',
+    })
+    fireEvent.change(
+      within(saveDialog).getByRole('textbox', { name: 'Callout text' }),
+      { target: { value: 'Resistance' } },
+    )
+    fireEvent.click(
+      within(saveDialog).getByRole('button', { name: 'Save callout' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Callout text' })).toBeNull(),
+    )
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Callout/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('edits, moves, history-restores and layout-restores a Callout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const selectCallout = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Callout' }),
+      )
+    }
+    const placeCallout = async (text: string) => {
+      await selectCallout()
+      fireEvent.pointerDown(overlay, {
+        pointerId: 51,
+        button: 0,
+        clientX: 180,
+        clientY: 180,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: 51,
+        button: 0,
+        clientX: 180,
+        clientY: 180,
+      })
+      fireEvent.pointerMove(overlay, { clientX: 420, clientY: 300 })
+      fireEvent.pointerDown(overlay, {
+        pointerId: 52,
+        button: 0,
+        clientX: 420,
+        clientY: 300,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: 52,
+        button: 0,
+        clientX: 420,
+        clientY: 300,
+      })
+      const dialog = await screen.findByRole('dialog', { name: 'Callout text' })
+      fireEvent.change(
+        within(dialog).getByRole('textbox', { name: 'Callout text' }),
+        { target: { value: text } },
+      )
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: 'Save callout' }),
+      )
+      await waitFor(() =>
+        expect(
+          lastFrame(context).some(
+            (call) => call.op === 'fillText' && call.args[0] === text,
+          ),
+        ).toBe(true),
+      )
+    }
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === '#9598a1',
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+
+    await placeCallout('Resistance')
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: /Callout/ }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Edit text for Callout 1' }),
+    )
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Text for Callout 1' }),
+      { target: { value: 'Support' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save text' }))
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) => call.op === 'fillText' && call.args[0] === 'Support',
+        ),
+      ).toBe(true),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) => call.op === 'fillText' && call.args[0] === 'Resistance',
+        ),
+      ).toBe(true),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) => call.op === 'fillText' && call.args[0] === 'Support',
+        ),
+      ).toBe(true),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    const beforeBodyMove = handles()
+    const boxLayout = layoutTextAnnotation('Support')
+    const boxCall = lastFrame(context)
+      .filter(
+        (call) =>
+          call.op === 'fillRect' &&
+          call.args[2] === boxLayout.width &&
+          call.args[3] === boxLayout.height,
+      )
+      .at(-1)!
+    const boxCenter: [number, number] = [
+      Number(boxCall.args[0]) + boxLayout.width / 2,
+      Number(boxCall.args[1]) + boxLayout.height / 2,
+    ]
+    dragPlot(overlay, boxCenter, [boxCenter[0] + 18, boxCenter[1] + 12])
+    await waitFor(() => expect(handles()).not.toEqual(beforeBodyMove))
+    const afterBodyMove = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(beforeBodyMove))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(afterBodyMove))
+
+    const beforeAnchorMove = handles()
+    dragPlot(
+      overlay,
+      [beforeAnchorMove[0]![0], beforeAnchorMove[0]![1]],
+      [beforeAnchorMove[0]![0] + 16, beforeAnchorMove[0]![1] + 8],
+    )
+    await waitFor(() => expect(handles()).not.toEqual(beforeAnchorMove))
+    const afterAnchorMove = handles()
+    expect(afterAnchorMove[1]).toEqual(beforeAnchorMove[1])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(beforeAnchorMove))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(afterAnchorMove))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Callout layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings[0]!
+    expect(saved.type).toBe('callout')
+    expect(saved.text).toBe('Support')
+    expect(saved.anchors).toHaveLength(2)
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Callout layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('button', { name: 'Edit text for Callout 1' }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Edit text for Callout 1' }),
+    )
+    expect(
+      screen.getByRole('textbox', { name: 'Text for Callout 1' }),
+    ).toHaveValue('Support')
+  })
+
+  it('places a Price Label on one click and follows scale precision', async () => {
+    const labelBars = series(40).map((bar, index) => {
+      const close = 100 + index / 10
+      return { ...bar, open: close, high: close + 1, low: close - 1, close }
+    })
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart data={labelBars} pricePrecision={2} />,
+    )
+    const context = contexts.get(main)
+    const initialCandles = candleWicks(context)
+    const labelTexts = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            call.style.fillStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => String(call.args[0]))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Price Label' }),
+    )
+    fireEvent.pointerDown(overlay, {
+      pointerId: 71,
+      button: 0,
+      clientX: 260,
+      clientY: 250,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 71,
+      button: 0,
+      clientX: 260,
+      clientY: 250,
+    })
+    await waitFor(() => expect(labelTexts()).toHaveLength(1))
+    expect(screen.queryByRole('dialog', { name: /annotation/i })).toBeNull()
+    expect(candleWicks(context)).toEqual(initialCandles)
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const precisionTwo = labelTexts()[0]!
+    expect(precisionTwo).toMatch(/\.\d{2}$/)
+
+    rerender(<TradingChart data={labelBars} pricePrecision={3} />)
+    await waitFor(() => expect(labelTexts()[0]).toMatch(/\.\d{3}$/))
+    fireEvent.click(screen.getByRole('button', { name: 'Percent scale' }))
+    await waitFor(() => expect(labelTexts()[0]).toMatch(/%$/))
+    expect(labelTexts()[0]).not.toBe(precisionTwo)
+  })
+
+  it('moves, history-restores and layout-restores a Price Label anchor', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Price Label' }),
+    )
+    fireEvent.pointerDown(overlay, {
+      pointerId: 72,
+      button: 0,
+      clientX: 260,
+      clientY: 250,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 72,
+      button: 0,
+      clientX: 260,
+      clientY: 250,
+    })
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+    await waitFor(() => expect(handles()).toHaveLength(1))
+    const initialHandle = handles()[0]!
+    const priceText = String(
+      lastFrame(context).find(
+        (call) =>
+          call.op === 'fillText' &&
+          call.style.fillStyle === lightTheme.crosshairColor,
+      )!.args[0],
+    )
+    const labelLayout = layoutTextAnnotation(priceText)
+    const labelBox = lastFrame(context)
+      .filter(
+        (call) =>
+          call.op === 'fillRect' &&
+          call.args[2] === labelLayout.width &&
+          call.args[3] === labelLayout.height,
+      )
+      .at(-1)!
+    const labelCenter: [number, number] = [
+      Number(labelBox.args[0]) + labelLayout.width / 2,
+      Number(labelBox.args[1]) + labelLayout.height / 2,
+    ]
+    dragPlot(overlay, labelCenter, [labelCenter[0] + 18, labelCenter[1] + 12])
+    await waitFor(() => expect(handles()[0]).not.toEqual(initialHandle))
+    const bodyMovedHandle = handles()[0]!
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()[0]).toEqual(initialHandle))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()[0]).toEqual(bodyMovedHandle))
+
+    const anchorStart = handles()[0]!
+    dragPlot(
+      overlay,
+      [anchorStart[0]!, anchorStart[1]!],
+      [anchorStart[0]! + 18, anchorStart[1]! + 12],
+    )
+    await waitFor(() => expect(handles()[0]).not.toEqual(anchorStart))
+    const movedHandle = handles()[0]!
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()[0]).toEqual(bodyMovedHandle))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()[0]).toEqual(movedHandle))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Price Label layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings[0]!
+    expect(saved.type).toBe('priceLabel')
+    expect(saved.anchors).toHaveLength(1)
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Price Label layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Price label 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves Price Notes with or without custom text and restores them', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const priceBars = series(40)
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart
+        data={priceBars}
+        pricePrecision={2}
+        layoutStorage={storage}
+      />,
+    )
+    const context = contexts.get(main)
+    const selectPriceNote = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Price Note' }),
+      )
+    }
+    const placePriceNoteAnchors = async (firstPointer: number) => {
+      fireEvent.pointerDown(overlay, {
+        pointerId: firstPointer,
+        button: 0,
+        clientX: 180,
+        clientY: 180,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: firstPointer,
+        button: 0,
+        clientX: 180,
+        clientY: 180,
+      })
+      fireEvent.pointerMove(overlay, { clientX: 430, clientY: 300 })
+      await waitFor(() =>
+        expect(
+          lastFrame(context).some(
+            (call) =>
+              call.op === 'fillText' &&
+              call.style.fillStyle === lightTheme.crosshairColor,
+          ),
+        ).toBe(true),
+      )
+      fireEvent.pointerDown(overlay, {
+        pointerId: firstPointer + 1,
+        button: 0,
+        clientX: 430,
+        clientY: 300,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: firstPointer + 1,
+        button: 0,
+        clientX: 430,
+        clientY: 300,
+      })
+    }
+    const noteTexts = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            call.style.fillStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => String(call.args[0]))
+
+    await selectPriceNote()
+    await placePriceNoteAnchors(81)
+    const canceled = await screen.findByRole('dialog', { name: 'Price Note' })
+    fireEvent.click(within(canceled).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Price Note' })).toBeNull(),
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await selectPriceNote()
+    await placePriceNoteAnchors(83)
+    const emptyNote = await screen.findByRole('dialog', { name: 'Price Note' })
+    expect(
+      within(emptyNote).getByRole('button', { name: 'Save Price Note' }),
+    ).not.toBeDisabled()
+    fireEvent.click(
+      within(emptyNote).getByRole('button', { name: 'Save Price Note' }),
+    )
+    await waitFor(() => expect(noteTexts()).toHaveLength(1))
+
+    await selectPriceNote()
+    await placePriceNoteAnchors(85)
+    const withNote = await screen.findByRole('dialog', { name: 'Price Note' })
+    fireEvent.change(
+      within(withNote).getByRole('textbox', { name: 'Price Note' }),
+      { target: { value: 'Support zone' } },
+    )
+    fireEvent.click(
+      within(withNote).getByRole('button', { name: 'Save Price Note' }),
+    )
+    await waitFor(() => expect(noteTexts()).toContain('Support zone'))
+    rerender(
+      <TradingChart
+        data={priceBars}
+        pricePrecision={3}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => {
+      const formattedNotes = noteTexts().filter((text) => /^-?\d/.test(text))
+      expect(formattedNotes).toHaveLength(2)
+      expect(
+        formattedNotes.every((text) => /\.\d{3}$/.test(text)),
+        formattedNotes.join(' | '),
+      ).toBe(true)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Percent scale' }))
+    await waitFor(() =>
+      expect(noteTexts().filter((text) => text.endsWith('%'))).toHaveLength(2),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Edit text for Price Note 2' }),
+    )
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Text for Price Note 2' }),
+      { target: { value: 'Resistance' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save text' }))
+    await waitFor(() => expect(noteTexts()).toContain('Resistance'))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(noteTexts()).toContain('Support zone'))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(noteTexts()).toContain('Resistance'))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Edit text for Price Note 2' }),
+    )
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Text for Price Note 2' }),
+      { target: { value: '' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save text' }))
+    await waitFor(() => {
+      expect(noteTexts()).not.toContain('Resistance')
+      expect(noteTexts()).toHaveLength(2)
+    })
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Price Note layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const savedNotes = parseLayoutState(records[0]!.content).drawings
+    expect(savedNotes).toHaveLength(2)
+    expect(savedNotes.every((drawing) => drawing.type === 'priceNote')).toBe(
+      true,
+    )
+    expect(savedNotes[1]?.text).toBe('')
+    expect(savedNotes.every((drawing) => drawing.anchors.length === 2)).toBe(
+      true,
+    )
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Price Note layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('button', { name: 'Edit text for Price Note 2' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, cancels, edits and layout-restores an Arrow line', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const selectArrowLine = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Arrow line' }),
+      )
+    }
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+    const drawArrowLine = async (
+      start: readonly [number, number],
+      tip: readonly [number, number],
+      pointerId: number,
+    ) => {
+      fireEvent.pointerDown(overlay, {
+        pointerId,
+        button: 0,
+        clientX: start[0],
+        clientY: start[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId,
+        button: 0,
+        clientX: start[0],
+        clientY: start[1],
+      })
+      fireEvent.pointerMove(overlay, { clientX: tip[0], clientY: tip[1] })
+      await waitFor(() =>
+        expect(
+          lastFrame(context).some(
+            (call) =>
+              call.op === 'stroke' &&
+              call.style.strokeStyle === lightTheme.crosshairColor,
+          ),
+        ).toBe(true),
+      )
+      fireEvent.pointerDown(overlay, {
+        pointerId: pointerId + 1,
+        button: 0,
+        clientX: tip[0],
+        clientY: tip[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: pointerId + 1,
+        button: 0,
+        clientX: tip[0],
+        clientY: tip[1],
+      })
+    }
+
+    await selectArrowLine()
+    fireEvent.pointerDown(overlay, {
+      pointerId: 91,
+      button: 0,
+      clientX: 180,
+      clientY: 180,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 91,
+      button: 0,
+      clientX: 180,
+      clientY: 180,
+    })
+    const stage = screen.getByRole('img', { name: /chart with 40 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await selectArrowLine()
+    fireEvent.pointerDown(overlay, {
+      pointerId: 93,
+      button: 0,
+      clientX: 180,
+      clientY: 180,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 93,
+      button: 0,
+      clientX: 180,
+      clientY: 180,
+    })
+    fireEvent.pointerDown(overlay, {
+      pointerId: 94,
+      button: 0,
+      clientX: 181,
+      clientY: 180,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 94,
+      button: 0,
+      clientX: 181,
+      clientY: 180,
+    })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await selectArrowLine()
+    await drawArrowLine([180, 180], [420, 300], 95)
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Arrow line 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    const original = handles()
+    const middle: [number, number] = [
+      (original[0]![0]! + original[1]![0]!) / 2,
+      (original[0]![1]! + original[1]![1]!) / 2,
+    ]
+    dragPlot(overlay, middle, [middle[0] + 20, middle[1] + 12])
+    await waitFor(() => expect(handles()).not.toEqual(original))
+    const moved = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(original))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(moved))
+
+    const beforeTipMove = handles()
+    dragPlot(
+      overlay,
+      [beforeTipMove[1]![0]!, beforeTipMove[1]![1]!],
+      [beforeTipMove[1]![0]! + 20, beforeTipMove[1]![1]! - 10],
+    )
+    await waitFor(() => expect(handles()[1]).not.toEqual(beforeTipMove[1]))
+    const tipMoved = handles()
+    expect(tipMoved[0]).toEqual(beforeTipMove[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(beforeTipMove))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(tipMoved))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Arrow line layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings[0]!
+    expect(saved.type).toBe('arrowLine')
+    expect(saved.anchors).toHaveLength(2)
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Arrow line layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Arrow line 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds Polyline vertices, previews, supports vertex/body history and restores layout', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const polylineBars = series(40)
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart
+        symbol="DEMO"
+        data={polylineBars}
+        layoutStorage={storage}
+      />,
+    )
+    const context = contexts.get(main)
+    const stage = screen.getByRole('img', { name: /chart with 40 bars/ })
+    const selectPolyline = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Quick search' })
+      fireEvent.change(
+        within(dialog).getByRole('searchbox', {
+          name: 'Search drawings, settings and functions',
+        }),
+        { target: { value: 'polyline' } },
+      )
+      fireEvent.click(await screen.findByRole('option', { name: 'Polyline' }))
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Quick search' }),
+        ).toBeNull(),
+      )
+    }
+    const clickPoint = (
+      pointerId: number,
+      point: readonly [number, number],
+    ) => {
+      fireEvent.pointerDown(overlay, {
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+
+    await selectPolyline()
+    clickPoint(111, [160, 160])
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    await selectPolyline()
+    clickPoint(113, [160, 160])
+    fireEvent.keyDown(stage, { key: 'Enter' })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await selectPolyline()
+    clickPoint(115, [160, 160])
+    clickPoint(116, [300, 250])
+    fireEvent.pointerMove(overlay, {
+      pointerId: 117,
+      pointerType: 'mouse',
+      clientX: 460,
+      clientY: 330,
+    })
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        ),
+      ).toBe(true),
+    )
+    clickPoint(118, [460, 330])
+    fireEvent.keyDown(stage, { key: 'Enter' })
+    await waitFor(() => expect(handles()).toHaveLength(3))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Polyline 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    const original = handles()
+    const endpoint = original[2]!
+    dragPlot(
+      overlay,
+      [endpoint[0]!, endpoint[1]!],
+      [endpoint[0]! + 18, endpoint[1]! - 12],
+    )
+    await waitFor(() => expect(handles()[2]).not.toEqual(endpoint))
+    const endpointMoved = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(original))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(endpointMoved))
+
+    const beforeMiddleMove = handles()
+    const middleVertex = beforeMiddleMove[1]!
+    dragPlot(
+      overlay,
+      [middleVertex[0]!, middleVertex[1]!],
+      [middleVertex[0]! - 16, middleVertex[1]! + 14],
+    )
+    await waitFor(() => expect(handles()[1]).not.toEqual(middleVertex))
+    const middleMoved = handles()
+    expect(middleMoved[0]).toEqual(beforeMiddleMove[0])
+    expect(middleMoved[2]).toEqual(beforeMiddleMove[2])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(beforeMiddleMove))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(middleMoved))
+
+    const beforeBodyMove = handles()
+    const middle: [number, number] = [
+      (beforeBodyMove[0]![0]! + beforeBodyMove[1]![0]!) / 2,
+      (beforeBodyMove[0]![1]! + beforeBodyMove[1]![1]!) / 2,
+    ]
+    dragPlot(overlay, middle, [middle[0] + 24, middle[1] + 16])
+    await waitFor(() => expect(handles()).not.toEqual(beforeBodyMove))
+    const bodyMoved = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(beforeBodyMove))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(bodyMoved))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Polyline layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings[0]!
+    expect(saved.type).toBe('polyline')
+    expect(saved.anchors).toHaveLength(3)
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Polyline layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Polyline 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    rerender(
+      <TradingChart
+        symbol="ACME"
+        data={polylineBars}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      )
+      expect(screen.getByRole('button', { name: 'Redo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+  })
+
+  it('finishes Polylines with mouse double-click and touch double-tap without duplicate vertices', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const selectPolyline = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Quick search' })
+      fireEvent.change(
+        within(dialog).getByRole('searchbox', {
+          name: 'Search drawings, settings and functions',
+        }),
+        { target: { value: 'polyline' } },
+      )
+      fireEvent.click(await screen.findByRole('option', { name: 'Polyline' }))
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Quick search' }),
+        ).toBeNull(),
+      )
+    }
+    const tap = (
+      pointerId: number,
+      pointerType: 'mouse' | 'touch',
+      point: readonly [number, number],
+      detail = 1,
+    ) => {
+      fireEvent.pointerDown(overlay, {
+        pointerId,
+        pointerType,
+        button: 0,
+        detail,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId,
+        pointerType,
+        button: 0,
+        detail,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+
+    await selectPolyline()
+    tap(121, 'mouse', [180, 180])
+    tap(122, 'mouse', [320, 270])
+    tap(123, 'mouse', [320, 270], 1)
+    tap(124, 'mouse', [320, 270], 2)
+    fireEvent.doubleClick(overlay, {
+      clientX: 320,
+      clientY: 270,
+      detail: 2,
+    })
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    expect(
+      screen.getByRole('button', { name: 'Trend line' }),
+    ).not.toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Stay in drawing mode' }),
+    )
+    await selectPolyline()
+    tap(125, 'touch', [190, 340])
+    tap(126, 'touch', [360, 240])
+    tap(127, 'touch', [360, 240])
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    expect(screen.getByRole('button', { name: 'Trend line' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Polyline 2' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, edits and layout-restores a three-anchor Curve', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const curveBars = series(40)
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart symbol="DEMO" data={curveBars} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const stage = screen.getByRole('img', { name: /chart with 40 bars/ })
+    const selectCurve = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Quick search' })
+      fireEvent.change(
+        within(dialog).getByRole('searchbox', {
+          name: 'Search drawings, settings and functions',
+        }),
+        { target: { value: 'curve' } },
+      )
+      fireEvent.click(await screen.findByRole('option', { name: 'Curve' }))
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Quick search' }),
+        ).toBeNull(),
+      )
+    }
+    const clickPoint = (
+      pointerId: number,
+      point: readonly [number, number],
+    ) => {
+      fireEvent.pointerDown(overlay, {
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+
+    await selectCurve()
+    clickPoint(151, [160, 160])
+    clickPoint(152, [340, 220])
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await selectCurve()
+    clickPoint(153, [160, 160])
+    fireEvent.pointerMove(overlay, {
+      pointerId: 154,
+      pointerType: 'mouse',
+      clientX: 360,
+      clientY: 220,
+    })
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        ),
+      ).toBe(true),
+    )
+    clickPoint(155, [360, 220])
+    fireEvent.pointerMove(overlay, {
+      pointerId: 156,
+      pointerType: 'mouse',
+      clientX: 280,
+      clientY: 350,
+    })
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        ),
+      ).toBe(true),
+    )
+    clickPoint(157, [280, 350])
+    await waitFor(() => expect(handles()).toHaveLength(3))
+    expect(
+      screen.getByRole('button', { name: 'Trend line' }),
+    ).not.toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Curve 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    const original = handles()
+    for (const anchorIndex of [0, 1, 2]) {
+      const before = handles()
+      const point = before[anchorIndex]!
+      dragPlot(
+        overlay,
+        [point[0]!, point[1]!],
+        [point[0]! + 16, point[1]! + (anchorIndex === 2 ? -14 : 12)],
+      )
+      await waitFor(() => expect(handles()[anchorIndex]).not.toEqual(point))
+      const moved = handles()
+      for (let index = 0; index < before.length; index++)
+        if (index !== anchorIndex) expect(moved[index]).toEqual(before[index])
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      await waitFor(() => expect(handles()).toEqual(before))
+      fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+      await waitFor(() => expect(handles()).toEqual(moved))
+    }
+    const beforeBodyMove = handles()
+    const bodyPoint = quadraticCurvePointsFor(
+      { x: beforeBodyMove[0]![0]!, y: beforeBodyMove[0]![1]! },
+      { x: beforeBodyMove[2]![0]!, y: beforeBodyMove[2]![1]! },
+      { x: beforeBodyMove[1]![0]!, y: beforeBodyMove[1]![1]! },
+    )![16]!
+    const middle: [number, number] = [bodyPoint.x, bodyPoint.y]
+    dragPlot(overlay, middle, [middle[0] + 24, middle[1] + 16])
+    await waitFor(() => expect(handles()).not.toEqual(beforeBodyMove))
+    const bodyMoved = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(beforeBodyMove))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(bodyMoved))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Curve layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings[0]!
+    expect(saved.type).toBe('curve')
+    expect(saved.anchors).toHaveLength(3)
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Curve layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Curve 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    rerender(
+      <TradingChart symbol="ACME" data={curveBars} layoutStorage={storage} />,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Stay in drawing mode' }),
+    )
+    await selectCurve()
+    clickPoint(161, [160, 160])
+    clickPoint(162, [360, 220])
+    clickPoint(163, [280, 350])
+    await waitFor(() => expect(handles()).toHaveLength(3))
+    expect(screen.getByRole('button', { name: 'Trend line' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(original).toHaveLength(3)
+  })
+
+  it('previews, edits and layout-restores a four-anchor Double Curve', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const doubleCurveBars = series(40)
+    const { main, overlay, rerender } = await mountChart(
+      <TradingChart
+        symbol="DEMO"
+        data={doubleCurveBars}
+        layoutStorage={storage}
+      />,
+    )
+    const context = contexts.get(main)
+    const stage = screen.getByRole('img', { name: /chart with 40 bars/ })
+    const selectDoubleCurve = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Quick search' })
+      fireEvent.change(
+        within(dialog).getByRole('searchbox', {
+          name: 'Search drawings, settings and functions',
+        }),
+        { target: { value: 'double curve' } },
+      )
+      fireEvent.click(
+        await screen.findByRole('option', { name: 'Double Curve' }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Quick search' }),
+        ).toBeNull(),
+      )
+    }
+    const clickPoint = (
+      pointerId: number,
+      point: readonly [number, number],
+    ) => {
+      fireEvent.pointerDown(overlay, {
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+    const previewStroke = () =>
+      lastFrame(context).some(
+        (call) =>
+          call.op === 'stroke' &&
+          call.style.strokeStyle === lightTheme.crosshairColor,
+      )
+
+    await selectDoubleCurve()
+    clickPoint(171, [160, 160])
+    clickPoint(172, [460, 220])
+    clickPoint(173, [330, 330])
+    fireEvent.pointerMove(overlay, {
+      pointerId: 174,
+      pointerType: 'mouse',
+      clientX: 350,
+      clientY: 120,
+    })
+    await waitFor(() => expect(previewStroke()).toBe(true))
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await selectDoubleCurve()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Stay in drawing mode' }),
+    )
+    clickPoint(175, [160, 160])
+    clickPoint(176, [460, 220])
+    clickPoint(177, [330, 330])
+    fireEvent.pointerMove(overlay, {
+      pointerId: 178,
+      pointerType: 'mouse',
+      clientX: 350,
+      clientY: 120,
+    })
+    await waitFor(() => expect(previewStroke()).toBe(true))
+    clickPoint(179, [350, 120])
+    await waitFor(() => expect(handles()).toHaveLength(4))
+    expect(screen.getByRole('button', { name: 'Trend line' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Stay in drawing mode' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Cursor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Double Curve 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    for (const anchorIndex of [0, 1, 2, 3]) {
+      const before = handles()
+      const point = before[anchorIndex]!
+      dragPlot(
+        overlay,
+        [point[0]!, point[1]!],
+        [point[0]! + 16, point[1]! + (anchorIndex % 2 === 0 ? 12 : -12)],
+      )
+      await waitFor(() => expect(handles()[anchorIndex]).not.toEqual(point))
+      const moved = handles()
+      for (let index = 0; index < before.length; index++)
+        if (index !== anchorIndex) expect(moved[index]).toEqual(before[index])
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      await waitFor(() => expect(handles()).toEqual(before))
+      fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+      await waitFor(() => expect(handles()).toEqual(moved))
+    }
+    const beforeBodyMove = handles()
+    const bodyPoint = quadraticCurvePointsFor(
+      { x: beforeBodyMove[0]![0]!, y: beforeBodyMove[0]![1]! },
+      { x: beforeBodyMove[2]![0]!, y: beforeBodyMove[2]![1]! },
+      { x: beforeBodyMove[1]![0]!, y: beforeBodyMove[1]![1]! },
+    )![16]!
+    dragPlot(
+      overlay,
+      [bodyPoint.x, bodyPoint.y],
+      [bodyPoint.x + 24, bodyPoint.y + 16],
+    )
+    await waitFor(() => expect(handles()).not.toEqual(beforeBodyMove))
+    const bodyMoved = handles()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(handles()).toEqual(beforeBodyMove))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(handles()).toEqual(bodyMoved))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Double Curve layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const saved = parseLayoutState(records[0]!.content).drawings[0]!
+    expect(saved.type).toBe('doubleCurve')
+    expect(saved.anchors).toHaveLength(4)
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Double Curve layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Double Curve 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    rerender(
+      <TradingChart
+        symbol="ACME"
+        data={doubleCurveBars}
+        layoutStorage={storage}
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+  })
+
+  it('edits a line drawing color, width and pattern with history and layout restore', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const selectTrendLine = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Trend line' }),
+      )
+    }
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map((call) => [Number(call.args[0]) + 3, Number(call.args[1]) + 3])
+    const hasLineStroke = (color: string, width: number, lineDash: string) =>
+      lastFrame(context).some(
+        (call) =>
+          call.op === 'stroke' &&
+          call.style.strokeStyle === color &&
+          call.style.lineWidth === width &&
+          Array.isArray(call.style.lineDash) &&
+          call.style.lineDash.join(',') === lineDash,
+      )
+
+    await selectTrendLine()
+    fireEvent.pointerDown(overlay, {
+      pointerId: 181,
+      button: 0,
+      clientX: 220,
+      clientY: 200,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 181,
+      button: 0,
+      clientX: 220,
+      clientY: 200,
+    })
+    fireEvent.pointerMove(overlay, { clientX: 440, clientY: 300 })
+    fireEvent.pointerDown(overlay, {
+      pointerId: 182,
+      button: 0,
+      clientX: 440,
+      clientY: 300,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 182,
+      button: 0,
+      clientX: 440,
+      clientY: 300,
+    })
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    const originalHandles = handles()
+    expect(hasLineStroke(lightTheme.crosshairColor, 1.5, '')).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Settings for Trend line 1' }),
+    )
+    fireEvent.change(screen.getByLabelText('Line color for Trend line 1'), {
+      target: { value: '#ab12cd' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Line width for Trend line 1' }),
+      { target: { value: '3' } },
+    )
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Line pattern for Trend line 1' }),
+      { target: { value: 'dotted' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save style' }))
+    expect(handles()).toEqual(originalHandles)
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    await waitFor(() => expect(hasLineStroke('#ab12cd', 3, '1,3')).toBe(true))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() =>
+      expect(hasLineStroke(lightTheme.crosshairColor, 1.5, '')).toBe(true),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(hasLineStroke('#ab12cd', 3, '1,3')).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Styled line layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings[0]?.style).toEqual({
+      color: '#ab12cd',
+      lineWidth: 3,
+      lineStyle: 'dotted',
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Styled line layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(hasLineStroke('#ab12cd', 3, '1,3')).toBe(true))
+  })
+
+  it('applies and resets same-tool line defaults without changing existing drawings', async () => {
+    const { main, overlay, unmount } = await mountChart(
+      <TradingChart data={series(40)} />,
+    )
+    const context = contexts.get(main)
+    const hasLineStroke = (color: string, width: number, lineDash: string) =>
+      lastFrame(context).some(
+        (call) =>
+          call.op === 'stroke' &&
+          call.style.strokeStyle === color &&
+          call.style.lineWidth === width &&
+          Array.isArray(call.style.lineDash) &&
+          call.style.lineDash.join(',') === lineDash,
+      )
+    const drawLine = async (
+      tool: 'Trend line' | 'Ray',
+      pointerId: number,
+      start: readonly [number, number],
+    ) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: tool }))
+      for (const [index, point] of [
+        start,
+        [start[0] + 180, start[1] + 70] as const,
+      ].entries()) {
+        fireEvent.pointerDown(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+        fireEvent.pointerUp(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+      }
+    }
+    const openSettings = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Settings for ${name}` }),
+      )
+    }
+    const closeTree = () => {
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+        key: 'Escape',
+      })
+    }
+
+    await drawLine('Trend line', 901, [180, 160])
+    await waitFor(() =>
+      expect(hasLineStroke(lightTheme.crosshairColor, 1.5, '')).toBe(true),
+    )
+    await openSettings('Trend line 1')
+    fireEvent.change(screen.getByLabelText('Line color for Trend line 1'), {
+      target: { value: '#2468ac' },
+    })
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Line width for Trend line 1' }),
+      { target: { value: '2.5' } },
+    )
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Line pattern for Trend line 1' }),
+      { target: { value: 'dashed' } },
+    )
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'Use this style for future Trend line drawings',
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save style' }))
+    closeTree()
+    await waitFor(() => expect(hasLineStroke('#2468ac', 2.5, '6,4')).toBe(true))
+
+    await drawLine('Trend line', 911, [210, 200])
+    await waitFor(() =>
+      expect(
+        lastFrame(context).filter(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === '#2468ac' &&
+            call.style.lineWidth === 2.5 &&
+            Array.isArray(call.style.lineDash) &&
+            call.style.lineDash.join(',') === '6,4',
+        ),
+      ).toHaveLength(2),
+    )
+
+    await drawLine('Ray', 921, [250, 240])
+    await waitFor(() =>
+      expect(hasLineStroke(lightTheme.crosshairColor, 1.5, '')).toBe(true),
+    )
+
+    await openSettings('Trend line 1')
+    fireEvent.click(
+      screen.getAllByRole('button', {
+        name: 'Reset default for Trend line',
+      })[0]!,
+    )
+    closeTree()
+    await drawLine('Trend line', 931, [280, 180])
+    await waitFor(() =>
+      expect(
+        lastFrame(context).filter(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === lightTheme.crosshairColor &&
+            call.style.lineWidth === 1.5 &&
+            Array.isArray(call.style.lineDash) &&
+            call.style.lineDash.length === 0,
+        ).length,
+      ).toBeGreaterThanOrEqual(1),
+    )
+    await waitFor(() => expect(hasLineStroke('#2468ac', 2.5, '6,4')).toBe(true))
+
+    unmount()
+    const remounted = await mountChart(<TradingChart data={series(40)} />)
+    const remountedContext = contexts.get(remounted.main)
+    const remountedOverlay = remounted.overlay
+    fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Trend line' }),
+    )
+    for (const [index, point] of [
+      [180, 160],
+      [360, 230],
+    ].entries()) {
+      fireEvent.pointerDown(remountedOverlay, {
+        pointerId: 941 + index,
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(remountedOverlay, {
+        pointerId: 941 + index,
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+    await waitFor(() =>
+      expect(
+        lastFrame(remountedContext).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.strokeStyle === lightTheme.crosshairColor &&
+            call.style.lineWidth === 1.5 &&
+            Array.isArray(call.style.lineDash) &&
+            call.style.lineDash.length === 0,
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('saves distinct line-tool defaults with chart layouts and restores legacy defaults as empty', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const matchingLineStrokes = (color: string, width: number, dash: string) =>
+      lastFrame(context).filter(
+        (call) =>
+          call.op === 'stroke' &&
+          call.style.strokeStyle === color &&
+          call.style.lineWidth === width &&
+          Array.isArray(call.style.lineDash) &&
+          call.style.lineDash.join(',') === dash,
+      )
+    const drawTrendLine = async (pointerId: number) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Trend line' }),
+      )
+      for (const [index, point] of [
+        [180, 120],
+        [380, 260],
+      ].entries()) {
+        fireEvent.pointerDown(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+        fireEvent.pointerUp(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+      }
+    }
+    const setDefault = async (
+      drawingName: string,
+      color: string,
+      width: string,
+      pattern: 'dashed' | 'dotted',
+    ) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: `Settings for ${drawingName}`,
+        }),
+      )
+      fireEvent.change(screen.getByLabelText(`Line color for ${drawingName}`), {
+        target: { value: color },
+      })
+      fireEvent.change(
+        screen.getByRole('spinbutton', {
+          name: `Line width for ${drawingName}`,
+        }),
+        { target: { value: width } },
+      )
+      fireEvent.change(
+        screen.getByRole('combobox', {
+          name: `Line pattern for ${drawingName}`,
+        }),
+        { target: { value: pattern } },
+      )
+      fireEvent.click(
+        screen.getByRole('checkbox', {
+          name: 'Use this style for future Trend line drawings',
+        }),
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Save style' }))
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+        key: 'Escape',
+      })
+    }
+    const saveLayout = async (name: string, saveAsNew: boolean) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+      fireEvent.change(
+        await screen.findByRole('textbox', { name: 'Layout name' }),
+        {
+          target: { value: name },
+        },
+      )
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: saveAsNew ? 'Save as new' : 'Save layout',
+        }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Save chart layout' }),
+        ).toBeNull(),
+      )
+    }
+    const loadLayout = async (
+      name: string,
+      expectedStyle?: { color: string; lineWidth: number; lineStyle: string },
+    ) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Load layout ${name}` }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Chart layouts' }),
+        ).toBeNull(),
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+      await screen.findByRole('treeitem', { name: 'Trend line 1' })
+      if (expectedStyle) {
+        const dash =
+          expectedStyle.lineStyle === 'dashed'
+            ? '6,4'
+            : expectedStyle.lineStyle === 'dotted'
+              ? '1,3'
+              : ''
+        await waitFor(() =>
+          expect(
+            matchingLineStrokes(
+              expectedStyle.color,
+              expectedStyle.lineWidth,
+              dash,
+            ).length,
+          ).toBeGreaterThan(0),
+        )
+      }
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+        key: 'Escape',
+      })
+    }
+    await drawTrendLine(981)
+    await setDefault('Trend line 1', '#13579b', '2', 'dashed')
+    await saveLayout('Style defaults A', false)
+    await setDefault('Trend line 1', '#b24680', '3.5', 'dotted')
+    await saveLayout('Style defaults B', true)
+    expect(records).toHaveLength(2)
+    expect(
+      parseLayoutState(records[0]!.content).drawingStyleDefaults?.trendLine,
+    ).toEqual({ color: '#13579b', lineWidth: 2, lineStyle: 'dashed' })
+    expect(
+      parseLayoutState(records[1]!.content).drawingStyleDefaults?.trendLine,
+    ).toEqual({ color: '#b24680', lineWidth: 3.5, lineStyle: 'dotted' })
+    expect(parseLayoutState(records[1]!.content).drawings[0]?.style).toEqual({
+      color: '#b24680',
+      lineWidth: 3.5,
+      lineStyle: 'dotted',
+    })
+
+    await loadLayout('Style defaults A', {
+      color: '#13579b',
+      lineWidth: 2,
+      lineStyle: 'dashed',
+    })
+    await saveLayout('Defaults A restored', true)
+    const restoredLayoutA = parseLayoutState(records[2]!.content)
+    expect(restoredLayoutA.drawings).toHaveLength(1)
+    expect(restoredLayoutA.drawings[0]?.style).toEqual({
+      color: '#13579b',
+      lineWidth: 2,
+      lineStyle: 'dashed',
+    })
+    expect(restoredLayoutA.drawingStyleDefaults?.trendLine).toEqual({
+      color: '#13579b',
+      lineWidth: 2,
+      lineStyle: 'dashed',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reset default for Trend line' }),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    await saveLayout('Defaults A reset', true)
+    const resetLayoutA = parseLayoutState(records[3]!.content)
+    expect(resetLayoutA.drawingStyleDefaults).toBeUndefined()
+    expect(resetLayoutA.drawings[0]?.style).toEqual({
+      color: '#13579b',
+      lineWidth: 2,
+      lineStyle: 'dashed',
+    })
+
+    await loadLayout('Style defaults B', {
+      color: '#b24680',
+      lineWidth: 3.5,
+      lineStyle: 'dotted',
+    })
+    await saveLayout('Defaults B restored', true)
+    const restoredLayoutB = parseLayoutState(records[4]!.content)
+    expect(restoredLayoutB.drawings).toHaveLength(1)
+    expect(restoredLayoutB.drawings[0]?.style).toEqual({
+      color: '#b24680',
+      lineWidth: 3.5,
+      lineStyle: 'dotted',
+    })
+    expect(restoredLayoutB.drawingStyleDefaults?.trendLine).toEqual({
+      color: '#b24680',
+      lineWidth: 3.5,
+      lineStyle: 'dotted',
+    })
+    const legacyContent = JSON.parse(records[0]!.content) as Record<
+      string,
+      unknown
+    >
+    delete legacyContent.drawingStyleDefaults
+    await storage.save({
+      id: 'legacy-style-defaults',
+      name: 'Legacy style defaults',
+      updatedAt: Date.now(),
+      content: JSON.stringify(legacyContent),
+    })
+    await loadLayout('Legacy style defaults', {
+      color: '#13579b',
+      lineWidth: 2,
+      lineStyle: 'dashed',
+    })
+    await saveLayout('Legacy defaults restored', true)
+    expect(
+      parseLayoutState(records[6]!.content).drawingStyleDefaults,
+    ).toBeUndefined()
+  })
+
+  it('applies Off, Weak and Strong Magnet modes to drawing anchors but not body moves', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const handles = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'rect' &&
+            call.args[2] === 6 &&
+            call.args[3] === 6 &&
+            call.style.strokeStyle === lightTheme.crosshairColor,
+        )
+        .map(
+          (call) =>
+            [Number(call.args[0]) + 3, Number(call.args[1]) + 3] as const,
+        )
+    const setMagnetMode = async (
+      name: 'Off' | 'Weak Magnet' | 'Strong Magnet',
+    ) => {
+      const button = screen.getByRole('button', { name: /^Magnet mode:/ })
+      fireEvent.click(button)
+      fireEvent.click(await screen.findByRole('menuitemradio', { name }))
+      await waitFor(() =>
+        expect(button).toHaveAccessibleName(`Magnet mode: ${name}`),
+      )
+    }
+    const saveLayout = async (name: string, saveAsNew: boolean) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+      fireEvent.change(
+        await screen.findByRole('textbox', { name: 'Layout name' }),
+        { target: { value: name } },
+      )
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: saveAsNew ? 'Save as new' : 'Save layout',
+        }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Save chart layout' }),
+        ).toBeNull(),
+      )
+    }
+    const loadLayout = async (
+      name: string,
+      magnetMode: 'Off' | 'Weak Magnet' | 'Strong Magnet',
+    ) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Load layout ${name}` }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Chart layouts' }),
+        ).toBeNull(),
+      )
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: /^Magnet mode:/ }),
+        ).toHaveAccessibleName(`Magnet mode: ${magnetMode}`),
+      )
+    }
+    const drawLine = async (
+      pointerId: number,
+      points: readonly [readonly [number, number], readonly [number, number]],
+    ) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Trend line' }),
+      )
+      for (const [index, point] of points.entries()) {
+        fireEvent.pointerDown(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+        fireEvent.pointerUp(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+      }
+    }
+
+    await setMagnetMode('Weak Magnet')
+    await drawLine(951, [
+      [180, 0],
+      [360, 0],
+    ])
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    const weakHandle = handles()[0]!
+    dragPlot(overlay, weakHandle, [weakHandle[0], weakHandle[1] + 100])
+    await waitFor(() => expect(handles()[0]).not.toEqual(weakHandle))
+    await setMagnetMode('Off')
+    await drawLine(961, [
+      [220, 0],
+      [400, 0],
+    ])
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    const offHandle = handles()[0]!
+    dragPlot(overlay, offHandle, [offHandle[0], offHandle[1] + 100])
+    await waitFor(() => expect(handles()[0]).not.toEqual(offHandle))
+    await setMagnetMode('Strong Magnet')
+    await drawLine(971, [
+      [260, 0],
+      [440, 0],
+    ])
+    await waitFor(() => expect(handles()).toHaveLength(2))
+    const strongHandle = handles()[0]!
+    dragPlot(overlay, strongHandle, [strongHandle[0], PLOT_HEIGHT / 2])
+    await waitFor(() => expect(handles()[0]).not.toEqual(strongHandle))
+    const strongHandles = handles()
+
+    await saveLayout('Strong mode', false)
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).magnetMode).toBe('strong')
+    const magnetLines = parseLayoutState(records[0]!.content).drawings
+    expect(magnetLines).toHaveLength(3)
+    const [weak, off, strong] = magnetLines
+    const ohlc = [99, 100, 101]
+    expect(weak!.anchors.every((anchor) => !ohlc.includes(anchor.price))).toBe(
+      true,
+    )
+    expect(strong!.anchors.every((anchor) => ohlc.includes(anchor.price))).toBe(
+      true,
+    )
+    expect(off!.anchors.every((anchor) => !ohlc.includes(anchor.price))).toBe(
+      true,
+    )
+    expect(weak!.style.color).toBe(lightTheme.crosshairColor)
+    const handlesBeforeModeChange = handles()
+    const undoBeforeModeChange = screen
+      .getByRole('button', { name: 'Undo' })
+      .getAttribute('aria-disabled')
+    const redoBeforeModeChange = screen
+      .getByRole('button', { name: 'Redo' })
+      .getAttribute('aria-disabled')
+    await setMagnetMode('Off')
+    expect(handles()).toEqual(handlesBeforeModeChange)
+    expect(
+      screen
+        .getByRole('button', { name: 'Undo' })
+        .getAttribute('aria-disabled'),
+    ).toBe(undoBeforeModeChange)
+    expect(
+      screen
+        .getByRole('button', { name: 'Redo' })
+        .getAttribute('aria-disabled'),
+    ).toBe(redoBeforeModeChange)
+    await setMagnetMode('Weak Magnet')
+    await saveLayout('Weak mode', true)
+    expect(parseLayoutState(records[1]!.content).magnetMode).toBe('weak')
+    await setMagnetMode('Off')
+    await loadLayout('Strong mode', 'Strong Magnet')
+    await loadLayout('Weak mode', 'Weak Magnet')
+
+    const legacyLayout = JSON.parse(records[0]!.content) as Record<
+      string,
+      unknown
+    >
+    delete legacyLayout.magnetMode
+    await storage.save({
+      id: 'legacy-magnet-mode',
+      name: 'Legacy Magnet mode',
+      updatedAt: Date.now(),
+      content: JSON.stringify(legacyLayout),
+    })
+    await loadLayout('Legacy Magnet mode', 'Off')
+
+    const bodyStart: readonly [number, number] = [
+      (strongHandles[0]![0] + strongHandles[1]![0]) / 2,
+      (strongHandles[0]![1] + strongHandles[1]![1]) / 2,
+    ]
+    dragPlot(overlay, bodyStart, [bodyStart[0], bodyStart[1] + 50])
+    await waitFor(() => {
+      const deltas = handles().map(
+        (point, index) => point[1] - strongHandles[index]![1],
+      )
+      expect(deltas[0]).toBeCloseTo(50)
+      expect(deltas[1]).toBeCloseTo(50)
+    })
+  })
+
+  it('saves Stay in drawing mode with layouts without saving the active tool', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const stay = screen.getByRole('button', { name: 'Stay in drawing mode' })
+    const setStay = async (enabled: boolean) => {
+      if (stay.getAttribute('aria-pressed') !== String(enabled))
+        fireEvent.click(stay)
+      await waitFor(() =>
+        expect(stay).toHaveAttribute('aria-pressed', String(enabled)),
+      )
+    }
+    const chooseTrendLine = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Trend line' }),
+      )
+    }
+    const drawTrendLine = async (pointerId: number) => {
+      for (const [index, point] of [
+        [170, 125],
+        [420, 285],
+      ].entries()) {
+        fireEvent.pointerDown(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+        fireEvent.pointerUp(overlay, {
+          pointerId: pointerId + index,
+          button: 0,
+          clientX: point[0],
+          clientY: point[1],
+        })
+      }
+    }
+    const saveLayout = async (name: string, saveAsNew: boolean) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+      fireEvent.change(
+        await screen.findByRole('textbox', { name: 'Layout name' }),
+        { target: { value: name } },
+      )
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: saveAsNew ? 'Save as new' : 'Save layout',
+        }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Save chart layout' }),
+        ).toBeNull(),
+      )
+    }
+    const loadLayout = async (name: string, enabled: boolean) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Load layout ${name}` }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Chart layouts' }),
+        ).toBeNull(),
+      )
+      await waitFor(() => {
+        expect(stay).toHaveAttribute('aria-pressed', String(enabled))
+        expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        )
+      })
+    }
+
+    await setStay(true)
+    await chooseTrendLine()
+    await drawTrendLine(1201)
+    expect(screen.getByRole('button', { name: 'Trend line' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await saveLayout('Stay enabled', false)
+    expect(parseLayoutState(records[0]!.content).stayInDrawingMode).toBe(true)
+
+    const undoBeforeToggle = screen
+      .getByRole('button', { name: 'Undo' })
+      .getAttribute('aria-disabled')
+    const redoBeforeToggle = screen
+      .getByRole('button', { name: 'Redo' })
+      .getAttribute('aria-disabled')
+    await setStay(false)
+    expect(
+      screen
+        .getByRole('button', { name: 'Undo' })
+        .getAttribute('aria-disabled'),
+    ).toBe(undoBeforeToggle)
+    expect(
+      screen
+        .getByRole('button', { name: 'Redo' })
+        .getAttribute('aria-disabled'),
+    ).toBe(redoBeforeToggle)
+    fireEvent.click(screen.getByRole('button', { name: 'Cursor' }))
+    await saveLayout('Stay disabled', true)
+    const enabledState = parseLayoutState(records[0]!.content)
+    const disabledState = parseLayoutState(records[1]!.content)
+    expect(disabledState.stayInDrawingMode).toBe(false)
+    expect(disabledState.drawings).toEqual(enabledState.drawings)
+
+    await loadLayout('Stay enabled', true)
+    await chooseTrendLine()
+    await drawTrendLine(1211)
+    expect(screen.getByRole('button', { name: 'Trend line' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    await loadLayout('Stay disabled', false)
+    await chooseTrendLine()
+    await drawTrendLine(1221)
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    const legacy = JSON.parse(records[0]!.content) as Record<string, unknown>
+    delete legacy.stayInDrawingMode
+    await storage.save({
+      id: 'legacy-stay-mode',
+      name: 'Legacy Stay mode',
+      updatedAt: Date.now(),
+      content: JSON.stringify(legacy),
+    })
+    await loadLayout('Legacy Stay mode', false)
   })
 
   it('pins a Measure drag, replaces it and clears it with Escape without drawing history', async () => {
@@ -10544,6 +12973,123 @@ describe('TradingChart chrome', () => {
     )
   })
 
+  it('saves and restores global Lock all and Hide all modes with layouts', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { overlay } = await mountChart(
+      <TradingChart data={series(40)} layoutStorage={storage} />,
+    )
+    const modeButton = (
+      name: 'Lock all drawing tools' | 'Hide all drawing tools',
+    ) => screen.getByRole('button', { name })
+    const setMode = async (
+      name: 'Lock all drawing tools' | 'Hide all drawing tools',
+      enabled: boolean,
+    ) => {
+      const button = modeButton(name)
+      if (button.getAttribute('aria-pressed') !== String(enabled))
+        fireEvent.click(button)
+      await waitFor(() =>
+        expect(button).toHaveAttribute('aria-pressed', String(enabled)),
+      )
+    }
+    const saveLayout = async (name: string, saveAsNew: boolean) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+      fireEvent.change(
+        await screen.findByRole('textbox', { name: 'Layout name' }),
+        { target: { value: name } },
+      )
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: saveAsNew ? 'Save as new' : 'Save layout',
+        }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Save chart layout' }),
+        ).toBeNull(),
+      )
+    }
+    const loadLayout = async (
+      name: string,
+      lockAll: boolean,
+      hideAll: boolean,
+    ) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Load layout ${name}` }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Chart layouts' }),
+        ).toBeNull(),
+      )
+      await waitFor(() => {
+        expect(modeButton('Lock all drawing tools')).toHaveAttribute(
+          'aria-pressed',
+          String(lockAll),
+        )
+        expect(modeButton('Hide all drawing tools')).toHaveAttribute(
+          'aria-pressed',
+          String(hideAll),
+        )
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+    fireEvent.click(
+      await screen.findByRole('menuitemradio', { name: 'Rectangle' }),
+    )
+    dragPlot(overlay, [240, 130], [340, 220])
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    const redo = screen.getByRole('button', { name: 'Redo' })
+    const historyBeforeModes = {
+      undo: undo.getAttribute('aria-disabled'),
+      redo: redo.getAttribute('aria-disabled'),
+    }
+
+    await setMode('Lock all drawing tools', true)
+    await setMode('Hide all drawing tools', false)
+    expect(undo.getAttribute('aria-disabled')).toBe(historyBeforeModes.undo)
+    expect(redo.getAttribute('aria-disabled')).toBe(historyBeforeModes.redo)
+    await saveLayout('Lock only', false)
+    expect(parseLayoutState(records[0]!.content).lockAll).toBe(true)
+    expect(parseLayoutState(records[0]!.content).hideAll).toBe(false)
+
+    await setMode('Lock all drawing tools', false)
+    await setMode('Hide all drawing tools', true)
+    await saveLayout('Hide only', true)
+    expect(parseLayoutState(records[1]!.content).lockAll).toBe(false)
+    expect(parseLayoutState(records[1]!.content).hideAll).toBe(true)
+    for (const record of records.slice(0, 2)) {
+      const savedDrawing = parseLayoutState(record.content).drawings[0]
+      expect(savedDrawing?.locked).toBe(false)
+      expect(savedDrawing?.hidden).toBe(false)
+    }
+
+    await loadLayout('Lock only', true, false)
+    expect(parseLayoutState(records[0]!.content).drawings[0]).toMatchObject({
+      locked: false,
+      hidden: false,
+    })
+    await loadLayout('Hide only', false, true)
+    expect(parseLayoutState(records[1]!.content).drawings[0]).toMatchObject({
+      locked: false,
+      hidden: false,
+    })
+
+    const legacy = JSON.parse(records[0]!.content) as Record<string, unknown>
+    delete legacy.lockAll
+    delete legacy.hideAll
+    await storage.save({
+      id: 'legacy-global-drawing-modes',
+      name: 'Legacy global drawing modes',
+      updatedAt: Date.now(),
+      content: JSON.stringify(legacy),
+    })
+    await loadLayout('Legacy global drawing modes', false, false)
+  })
+
   it('clears pending rectangle placement and keeps clear-all undoable', async () => {
     const { overlay } = await mountChart(<TradingChart />)
     fireEvent.click(screen.getByRole('button', { name: 'Trend line' }))
@@ -10760,6 +13306,1024 @@ describe('TradingChart chrome', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
     expect(
       await screen.findByRole('treeitem', { name: 'Fibonacci Fan 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews and commits a three-anchor Fibonacci Channel drawing', async () => {
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} />,
+    )
+    const context = contexts.get(main)
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            String(call.args[0]).includes('% '),
+        )
+        .map((call) => call.args[0])
+    const anchors = [
+      [180, 180],
+      [340, 300],
+      [260, 240],
+    ] as const
+    const place = (point: readonly [number, number]) => {
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Channel' }))
+    place(anchors[0])
+    place(anchors[1])
+    fireEvent.pointerMove(overlay, {
+      clientX: anchors[2][0],
+      clientY: anchors[2][1],
+    })
+    await waitFor(() => expect(labels()).toHaveLength(9))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(labels()).toHaveLength(0))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Channel' }))
+    for (const point of anchors) place(point)
+    await waitFor(() => expect(labels()).toHaveLength(9))
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const committedLabels = labels()
+    dragPlot(overlay, anchors[2], [280, 260])
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()).toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Fibonacci Channel 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, edits and layout-restores a two-anchor Gann Fan drawing', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const angleLabels = new Set([
+      '1x8',
+      '1x4',
+      '1x3',
+      '1x2',
+      '1x1',
+      '2x1',
+      '3x1',
+      '4x1',
+      '8x1',
+    ])
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            angleLabels.has(String(call.args[0]).split(' ')[0]!),
+        )
+        .map((call) => String(call.args[0]))
+    const anchors = [
+      [180, 180],
+      [340, 300],
+    ] as const
+    const place = (point: readonly [number, number]) => {
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gann Fan' }))
+    place(anchors[0])
+    fireEvent.pointerMove(overlay, {
+      clientX: anchors[1][0],
+      clientY: anchors[1][1],
+    })
+    await waitFor(() => expect(labels()).toHaveLength(9))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(labels()).toHaveLength(0))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gann Fan' }))
+    place(anchors[0])
+    place(anchors[1])
+    await waitFor(() => expect(labels()).toHaveLength(9))
+    expect(labels().map((label) => label.split(' ')[0])).toEqual([
+      '1x8',
+      '1x4',
+      '1x3',
+      '1x2',
+      '1x1',
+      '2x1',
+      '3x1',
+      '4x1',
+      '8x1',
+    ])
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const committedLabels = labels()
+    dragPlot(overlay, anchors[1], [360, 280])
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()).toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Gann Fan layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({ type: 'gannFan', anchors: expect.any(Array) }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Gann Fan layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(labels()).toHaveLength(9))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Gann Fan 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, edits and layout-restores a two-corner Gann Box drawing', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const ratios = new Set([
+      '0.00%',
+      '12.50%',
+      '25.00%',
+      '37.50%',
+      '50.00%',
+      '62.50%',
+      '75.00%',
+      '87.50%',
+      '100.00%',
+    ])
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            ratios.has(String(call.args[0]).split(' ')[0]!),
+        )
+        .map((call) => String(call.args[0]))
+    const corners = [
+      [340, 300],
+      [180, 180],
+    ] as const
+    const selectGannBox = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Geometric shapes' }))
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'Gann Box' }),
+      )
+    }
+    const place = (corner: readonly [number, number]) => {
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        clientX: corner[0],
+        clientY: corner[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        clientX: corner[0],
+        clientY: corner[1],
+      })
+    }
+
+    await selectGannBox()
+    place(corners[0])
+    fireEvent.pointerMove(overlay, {
+      clientX: corners[1][0],
+      clientY: corners[1][1],
+    })
+    await waitFor(() => expect(labels()).toHaveLength(18))
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(labels()).toHaveLength(0))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    await selectGannBox()
+    place(corners[0])
+    place(corners[1])
+    await waitFor(() => expect(labels()).toHaveLength(18))
+    expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const committedLabels = labels()
+    dragPlot(overlay, corners[1], [160, 200])
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()).toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Gann Box layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({ type: 'gannBox', anchors: expect.any(Array) }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Gann Box layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(labels()).toHaveLength(18))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Gann Box 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, edits and layout-restores Fibonacci Arcs', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const ratios = new Set(['38.20%', '50.00%', '61.80%'])
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            ratios.has(String(call.args[0]).split(' ')[0]!),
+        )
+        .map((call) => String(call.args[0]))
+    const anchors = [
+      [220, 180],
+      [340, 300],
+    ] as const
+    const place = (point: readonly [number, number]) => {
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Arcs' }))
+    place(anchors[0])
+    fireEvent.pointerMove(overlay, {
+      clientX: anchors[1][0],
+      clientY: anchors[1][1],
+    })
+    await waitFor(() => expect(labels()).toHaveLength(3))
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(labels()).toHaveLength(0))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Arcs' }))
+    place(anchors[0])
+    place(anchors[1])
+    await waitFor(() => expect(labels()).toHaveLength(3))
+    expect(labels().map((label) => label.split(' ')[0])).toEqual([
+      '38.20%',
+      '50.00%',
+      '61.80%',
+    ])
+    const committedLabels = labels()
+    dragPlot(overlay, anchors[1], [360, 280])
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()).toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Fibonacci Arcs layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'fibonacciArcs',
+        anchors: expect.any(Array),
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Fibonacci Arcs layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(labels()).toHaveLength(3))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Fibonacci Arcs 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, edits and layout-restores Fibonacci Circles', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const ratios = new Set([
+      '23.60%',
+      '38.20%',
+      '50.00%',
+      '61.80%',
+      '78.60%',
+      '100.00%',
+      '161.80%',
+      '261.80%',
+      '361.80%',
+      '423.60%',
+      '461.80%',
+    ])
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            ratios.has(String(call.args[0]).split(' ')[0]!),
+        )
+        .map((call) => String(call.args[0]))
+    const anchors = [
+      [220, 180],
+      [340, 300],
+    ] as const
+    const place = (point: readonly [number, number]) => {
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Circles' }))
+    place(anchors[0])
+    fireEvent.pointerMove(overlay, {
+      clientX: anchors[1][0],
+      clientY: anchors[1][1],
+    })
+    await waitFor(() => expect(labels()).toHaveLength(11))
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(labels()).toHaveLength(0))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Circles' }))
+    place(anchors[0])
+    place(anchors[1])
+    await waitFor(() => expect(labels()).toHaveLength(11))
+    const committedLabels = labels()
+    dragPlot(overlay, anchors[1], [360, 280])
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()).toEqual(committedLabels))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Fibonacci Circles layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'fibonacciCircles',
+        anchors: expect.any(Array),
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Fibonacci Circles layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(labels()).toHaveLength(11))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Fibonacci Circles 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, edits and layout-restores a Fibonacci Spiral', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const anchors = [
+      [220, 180],
+      [340, 300],
+    ] as const
+    const curve = () => {
+      const calls = lastFrame(context)
+      for (let end = calls.length - 1; end >= 0; end--) {
+        if (calls[end]?.op !== 'stroke') continue
+        let start = end - 1
+        while (start >= 0 && calls[start]?.op === 'lineTo') start--
+        const segmentCalls = calls.slice(start + 1, end)
+        if (segmentCalls.length === 192)
+          return segmentCalls.map((call) => call.args)
+      }
+      return null
+    }
+    const place = (point: readonly [number, number]) => {
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Spiral' }))
+    place(anchors[0])
+    fireEvent.pointerMove(overlay, {
+      clientX: anchors[1][0],
+      clientY: anchors[1][1],
+    })
+    await waitFor(() => expect(curve()).not.toBeNull())
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(curve()).toBeNull())
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Spiral' }))
+    place(anchors[0])
+    place(anchors[1])
+    await waitFor(() => expect(curve()).not.toBeNull())
+    const committedSegments = curve()
+    dragPlot(overlay, anchors[1], [360, 280])
+    await waitFor(() => expect(curve()).not.toEqual(committedSegments))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(curve()).toEqual(committedSegments))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Fibonacci Spiral layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'fibonacciSpiral',
+        anchors: expect.any(Array),
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Fibonacci Spiral layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(curve()).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Fibonacci Spiral 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('previews, edits and layout-restores a Fibonacci Wedge', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const ratios = new Set([
+      '23.60%',
+      '38.20%',
+      '50.00%',
+      '61.80%',
+      '78.60%',
+      '100.00%',
+      '161.80%',
+      '261.80%',
+      '361.80%',
+      '423.60%',
+      '461.80%',
+    ])
+    const labels = () =>
+      lastFrame(context)
+        .filter(
+          (call) =>
+            call.op === 'fillText' &&
+            typeof call.args[0] === 'string' &&
+            ratios.has(String(call.args[0]).split(' ')[0]!),
+        )
+        .map((call) => String(call.args[0]))
+    const anchors = [
+      [220, 180],
+      [340, 300],
+    ] as const
+    const place = (point: readonly [number, number]) => {
+      fireEvent.pointerDown(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+      fireEvent.pointerUp(overlay, {
+        button: 0,
+        clientX: point[0],
+        clientY: point[1],
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Wedge' }))
+    place(anchors[0])
+    fireEvent.pointerMove(overlay, {
+      clientX: anchors[1][0],
+      clientY: anchors[1][1],
+    })
+    await waitFor(() => expect(labels()).toHaveLength(11))
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    await waitFor(() => expect(labels()).toHaveLength(0))
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fibonacci Wedge' }))
+    place(anchors[0])
+    place(anchors[1])
+    await waitFor(() => expect(labels()).toHaveLength(11))
+    const committedLabels = labels()
+    dragPlot(overlay, anchors[1], [360, 280])
+    await waitFor(() => expect(labels()).not.toEqual(committedLabels))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(labels()).toEqual(committedLabels))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Fibonacci Wedge layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    expect(parseLayoutState(records[0]!.content).drawings).toEqual([
+      expect.objectContaining({
+        type: 'fibonacciWedge',
+        anchors: expect.any(Array),
+      }),
+    ])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Load layout Fibonacci Wedge layout',
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(labels()).toHaveLength(11))
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Fibonacci Wedge 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('draws, cancels, moves and layout-restores mouse and touch Brush strokes', async () => {
+    const records: ChartLayoutRecord[] = []
+    const storage = createLayoutStorage(records)
+    const { main, overlay } = await mountChart(
+      <TradingChart data={series(80)} layoutStorage={storage} />,
+    )
+    const context = contexts.get(main)
+    const selectBrush = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Quick search' })
+      fireEvent.change(
+        within(dialog).getByRole('searchbox', {
+          name: 'Search drawings, settings and functions',
+        }),
+        { target: { value: 'brush' } },
+      )
+      fireEvent.click(await screen.findByRole('option', { name: 'Brush' }))
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Quick search' }),
+        ).toBeNull(),
+      )
+    }
+    const selectHighlighter = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick search' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Quick search' })
+      fireEvent.change(
+        within(dialog).getByRole('searchbox', {
+          name: 'Search drawings, settings and functions',
+        }),
+        { target: { value: 'highlighter' } },
+      )
+      fireEvent.click(
+        await screen.findByRole('option', { name: 'Highlighter' }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Quick search' }),
+        ).toBeNull(),
+      )
+    }
+    const drawMouseStroke = () => {
+      fireEvent.pointerDown(overlay, {
+        pointerId: 31,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: 220,
+        clientY: 220,
+      })
+      fireEvent.pointerMove(overlay, {
+        pointerId: 31,
+        pointerType: 'mouse',
+        clientX: 250,
+        clientY: 225,
+      })
+      fireEvent.pointerMove(overlay, {
+        pointerId: 31,
+        pointerType: 'mouse',
+        clientX: 290,
+        clientY: 250,
+      })
+      fireEvent.pointerMove(overlay, {
+        pointerId: 31,
+        pointerType: 'mouse',
+        clientX: 340,
+        clientY: 240,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: 31,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: 340,
+        clientY: 240,
+      })
+    }
+    const drawTouchStroke = () => {
+      fireEvent.pointerDown(overlay, {
+        pointerId: 32,
+        pointerType: 'touch',
+        button: 0,
+        clientX: 250,
+        clientY: 320,
+      })
+      fireEvent.pointerMove(overlay, {
+        pointerId: 32,
+        pointerType: 'touch',
+        clientX: 285,
+        clientY: 300,
+      })
+      fireEvent.pointerMove(overlay, {
+        pointerId: 32,
+        pointerType: 'touch',
+        clientX: 325,
+        clientY: 335,
+      })
+      fireEvent.pointerUp(overlay, {
+        pointerId: 32,
+        pointerType: 'touch',
+        button: 0,
+        clientX: 325,
+        clientY: 335,
+      })
+    }
+
+    await selectBrush()
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 180, clientY: 180 })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 180, clientY: 180 })
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 180, clientY: 180 })
+    fireEvent.pointerMove(overlay, { clientX: 220, clientY: 200 })
+    const stage = screen.getByRole('img', { name: /chart with 80 bars/ })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 220, clientY: 200 })
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(await screen.findByRole('tree')).toHaveTextContent(
+      'No drawing objects yet.',
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    await selectBrush()
+    drawMouseStroke()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Brush 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart layout' }))
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Layout name' }),
+      {
+        target: { value: 'Brush layout' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+    await waitFor(() => expect(records).toHaveLength(1))
+    const savedPath = parseLayoutState(records[0]!.content).drawings[0]!
+    expect(savedPath.type).toBe('brush')
+    expect(savedPath.anchors.length).toBeGreaterThanOrEqual(2)
+
+    dragPlot(overlay, [290, 250], [310, 265])
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove all drawing tools' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chart layouts' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Load layout Brush layout' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Chart layouts' }),
+      ).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Brush 1' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    await selectBrush()
+    expect(
+      screen.getByRole('button', { name: 'Annotation tools' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Stay in drawing mode' }),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Stay in drawing mode' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    drawTouchStroke()
+    expect(
+      screen.getByRole('button', { name: 'Annotation tools' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Brush 1' }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('treeitem', { name: 'Brush 2' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    await selectHighlighter()
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    const highlighterItem = await screen.findByRole('menuitemradio', {
+      name: 'Highlighter',
+    })
+    expect(highlighterItem).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(highlighterItem)
+    expect(
+      screen.getByRole('button', { name: 'Annotation tools' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Annotation tools' }))
+    const activeHighlighter = await screen.findByRole('menuitemradio', {
+      name: 'Highlighter',
+    })
+    expect(activeHighlighter).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(activeHighlighter)
+    fireEvent.pointerDown(overlay, {
+      pointerId: 33,
+      pointerType: 'mouse',
+      button: 0,
+      clientX: 200,
+      clientY: 280,
+    })
+    fireEvent.pointerMove(overlay, {
+      pointerId: 33,
+      pointerType: 'mouse',
+      clientX: 250,
+      clientY: 300,
+    })
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.lineWidth === 8 &&
+            call.style.globalAlpha === 0.35,
+        ),
+      ).toBe(true),
+    )
+    fireEvent.pointerMove(overlay, {
+      pointerId: 33,
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 290,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 33,
+      pointerType: 'mouse',
+      button: 0,
+      clientX: 300,
+      clientY: 290,
+    })
+    expect(
+      screen.getByRole('button', { name: 'Annotation tools' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Highlighter 3' }),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        lastFrame(context).some(
+          (call) =>
+            call.op === 'stroke' &&
+            call.style.lineWidth === 8 &&
+            call.style.globalAlpha === 0.35,
+        ),
+      ).toBe(true),
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Object tree' }), {
+      key: 'Escape',
+    })
+    drawTouchStroke()
+    fireEvent.pointerDown(overlay, {
+      pointerId: 34,
+      pointerType: 'touch',
+      button: 0,
+      clientX: 400,
+      clientY: 320,
+    })
+    fireEvent.pointerUp(overlay, {
+      pointerId: 34,
+      pointerType: 'touch',
+      button: 0,
+      clientX: 400,
+      clientY: 320,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Object tree' }))
+    expect(
+      await screen.findByRole('treeitem', { name: 'Highlighter 4' }),
     ).toBeInTheDocument()
   })
 
@@ -11738,7 +15302,7 @@ describe('TradingChart chrome', () => {
   it('gives every button its own accessible name and a tooltip', () => {
     const { container } = render(<TradingChart symbol="acme" />)
     const buttons = Array.from(container.querySelectorAll('button'))
-    expect(buttons).toHaveLength(50)
+    expect(buttons).toHaveLength(56)
     const labels = buttons.map(
       (button) => button.getAttribute('aria-label') ?? '',
     )

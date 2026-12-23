@@ -34,11 +34,17 @@ import {
 } from './indicatorTemplates.js'
 import type {
   DrawingAnchor,
+  DrawingStyle,
   DrawingObject,
   DrawingState,
   DrawingType,
+  LineStyleDrawingType,
 } from './drawings/types.js'
-import { isIconMarkerType, isPositionDrawingType } from './drawings/types.js'
+import {
+  isIconMarkerType,
+  isLineStyleDrawingType,
+  isPositionDrawingType,
+} from './drawings/types.js'
 import { createDefaultFibonacciLevels } from './drawings/fibonacci.js'
 import {
   createDrawingHistory,
@@ -52,6 +58,7 @@ import { isElliottCorrectionWaveTimeOrderValid } from './drawings/elliottCorrect
 import { isElliottImpulseWaveTimeOrderValid } from './drawings/elliottImpulseWave.js'
 import { hitTestDrawing } from './drawings/hitTest.js'
 import { calculatePositionMetrics } from './drawings/positionMetrics.js'
+import { isBrushStrokeValid, shouldAppendBrushPoint } from './drawings/brush.js'
 import { snapAnchoredVwapAnchor } from './drawings/anchoredVwap.js'
 import type { DrawingPreview } from './drawings/renderer.js'
 import type { MeasurementState } from './measurement.js'
@@ -132,6 +139,7 @@ import {
 import {
   computeGeometry as computeGeometryBase,
   createViewportBounds,
+  formatPrimaryPriceLabel,
   getPriceScaleInfo,
   prepareScene,
   renderMain,
@@ -194,6 +202,8 @@ import { SettingsDialog, type SettingsTab } from './ui/SettingsDialog.js'
 import { QuickSearchDialog } from './ui/QuickSearchDialog.js'
 import { ObjectTreeDialog } from './ui/ObjectTreeDialog.js'
 import { TextAnnotationDialog } from './ui/TextAnnotationDialog.js'
+import { arrowLineGeometryFor } from './drawings/arrowLine.js'
+import { drawingAnchorToPoint } from './drawings/coordinates.js'
 import { GoToDialog } from './ui/GoToDialog.js'
 import { TimezoneDialog } from './ui/TimezoneDialog.js'
 import { MarkOverlay, type MarkOverlayHandle } from './ui/MarkOverlay.js'
@@ -218,6 +228,12 @@ type MultiAnchorDrawingType = Extract<
   | 'parallelChannel'
   | 'pitchfork'
   | 'fibonacciExtension'
+  | 'fibonacciChannel'
+  | 'curve'
+  | 'doubleCurve'
+  | 'fibonacciCircles'
+  | 'fibonacciSpiral'
+  | 'fibonacciWedge'
   | 'fixedRangeVolumeProfile'
   | 'trianglePattern'
   | 'headAndShouldersPattern'
@@ -233,6 +249,12 @@ function isMultiAnchorDrawingType(
     type === 'parallelChannel' ||
     type === 'pitchfork' ||
     type === 'fibonacciExtension' ||
+    type === 'fibonacciChannel' ||
+    type === 'curve' ||
+    type === 'doubleCurve' ||
+    type === 'fibonacciCircles' ||
+    type === 'fibonacciSpiral' ||
+    type === 'fibonacciWedge' ||
     type === 'fixedRangeVolumeProfile' ||
     type === 'trianglePattern' ||
     type === 'headAndShouldersPattern' ||
@@ -243,7 +265,14 @@ function isMultiAnchorDrawingType(
 }
 
 function multiAnchorCount(type: MultiAnchorDrawingType): number {
-  if (type === 'fixedRangeVolumeProfile') return 2
+  if (type === 'doubleCurve') return 4
+  if (
+    type === 'fixedRangeVolumeProfile' ||
+    type === 'fibonacciCircles' ||
+    type === 'fibonacciSpiral' ||
+    type === 'fibonacciWedge'
+  )
+    return 2
   if (type === 'headAndShouldersPattern') return 5
   if (type === 'elliottImpulseWave') return 6
   if (type === 'elliottCorrectionWave') return 4
@@ -432,6 +461,18 @@ interface RectangleGesture {
   moved: boolean
 }
 
+interface BrushDrawingSession {
+  tool: 'brush' | 'highlighter'
+  pointerId: number
+  anchors: DrawingAnchor[]
+  points: { x: number; y: number }[]
+}
+
+interface BrushDrawingSession {
+  anchors: DrawingAnchor[]
+  points: { x: number; y: number }[]
+}
+
 type TouchZone = 'plot' | 'priceAxis' | 'timeAxis'
 
 interface TouchPressGesture {
@@ -470,7 +511,7 @@ const EMPTY_DRAWING_STATE: DrawingState = {
   selectedId: null,
   tool: 'cursor',
   stayInDrawingMode: false,
-  magnet: false,
+  magnetMode: 'off',
   lockAll: false,
   hideAll: false,
 }
@@ -558,6 +599,14 @@ export function TradingChart({
   const paneResizeRef = useRef<IndicatorPaneResizeState | null>(null)
   const indicatorSettingsTriggerRef = useRef<HTMLElement | null>(null)
   const drawingPreviewRef = useRef<DrawingPreview | null>(null)
+  const brushDrawingRef = useRef<BrushDrawingSession | null>(null)
+  const polylineDrawingRef = useRef<DrawingAnchor[] | null>(null)
+  const pendingPolylineTouchTapRef = useRef<{
+    pointerId: number
+    origin: TouchPoint
+    moved: boolean
+  } | null>(null)
+  const lastPolylineTouchTapRef = useRef<TouchSample | null>(null)
   const multiAnchorDrawingRef = useRef<{
     type: MultiAnchorDrawingType
     anchors: DrawingAnchor[]
@@ -677,6 +726,12 @@ export function TradingChart({
   const replayAlertSuspendedRef = useRef(false)
   const [pendingTextAnchor, setPendingTextAnchor] =
     useState<DrawingAnchor | null>(null)
+  const [pendingCalloutAnchors, setPendingCalloutAnchors] = useState<
+    readonly [DrawingAnchor, DrawingAnchor] | null
+  >(null)
+  const [pendingPriceNoteAnchors, setPendingPriceNoteAnchors] = useState<
+    readonly [DrawingAnchor, DrawingAnchor] | null
+  >(null)
   const [comparisonSymbols, setComparisonSymbols] = useState<readonly string[]>(
     [],
   )
@@ -788,6 +843,9 @@ export function TradingChart({
     source,
     state: EMPTY_DRAWING_STATE,
   })
+  const [lineStyleDefaults, setLineStyleDefaults] = useState<
+    Partial<Record<LineStyleDrawingType, DrawingStyle>>
+  >({})
   const drawingState =
     drawingStore.source === source ? drawingStore.state : EMPTY_DRAWING_STATE
   const drawingStateRef = useRef<DrawingState>(EMPTY_DRAWING_STATE)
@@ -803,6 +861,11 @@ export function TradingChart({
     ) => {
       const previous = drawingStateRef.current
       const next = update(previous)
+      if (previous.tool === 'polyline' && next.tool !== 'polyline') {
+        polylineDrawingRef.current = null
+        pendingPolylineTouchTapRef.current = null
+        lastPolylineTouchTapRef.current = null
+      }
       let historyState = drawingHistoryRef.current
       if (historyState.source !== source)
         historyState = { source, history: createDrawingHistory() }
@@ -1399,6 +1462,11 @@ export function TradingChart({
       showLastPriceLine,
       indicators: activeIndicatorConfigs,
       drawings: drawingState.objects,
+      magnetMode: drawingState.magnetMode,
+      stayInDrawingMode: drawingState.stayInDrawingMode,
+      lockAll: drawingState.lockAll,
+      hideAll: drawingState.hideAll,
+      drawingStyleDefaults: lineStyleDefaults,
       comparisonSymbols,
       indicatorPaneHeightRatios,
     }),
@@ -1409,7 +1477,12 @@ export function TradingChart({
       currentSymbol,
       currentTheme,
       comparisonSymbols,
+      lineStyleDefaults,
       drawingState.objects,
+      drawingState.magnetMode,
+      drawingState.stayInDrawingMode,
+      drawingState.lockAll,
+      drawingState.hideAll,
       indicatorPaneHeightRatios,
       priceScale,
       selectedTimeZone,
@@ -1485,6 +1558,7 @@ export function TradingChart({
         setShowHorizontalGrid(layout.showHorizontalGrid)
         setShowVerticalGrid(layout.showVerticalGrid)
         setShowLastPriceLine(layout.showLastPriceLine)
+        setLineStyleDefaults(layout.drawingStyleDefaults ?? {})
         setIndicatorPaneHeightRatios(layout.indicatorPaneHeightRatios)
         setPreparedFeedSymbol(prepared)
         setPendingLayoutRestore({ generation, state: layout })
@@ -1502,6 +1576,7 @@ export function TradingChart({
       currentSymbol,
       onSymbolChange,
       setIndicatorPaneHeightRatios,
+      setLineStyleDefaults,
       setPendingLayoutRestore,
       setPreparedFeedSymbol,
       setSessionMode,
@@ -2211,6 +2286,10 @@ export function TradingChart({
 
   const clearAllDrawings = useCallback(() => {
     drawingPreviewRef.current = null
+    brushDrawingRef.current = null
+    polylineDrawingRef.current = null
+    pendingPolylineTouchTapRef.current = null
+    lastPolylineTouchTapRef.current = null
     rectangleGestureRef.current = null
     updateDrawingState((previous) => ({
       ...previous,
@@ -2399,6 +2478,10 @@ export function TradingChart({
       const drawings: DrawingState = {
         ...EMPTY_DRAWING_STATE,
         objects: pending.state.drawings,
+        stayInDrawingMode: pending.state.stayInDrawingMode,
+        magnetMode: pending.state.magnetMode,
+        lockAll: pending.state.lockAll,
+        hideAll: pending.state.hideAll,
       }
       const emptyHistoryState = { source, history: createDrawingHistory() }
       drawingHistoryRef.current = emptyHistoryState
@@ -2442,7 +2525,58 @@ export function TradingChart({
   const commitDrawing = useCallback(
     (type: DrawingType, anchors: readonly DrawingAnchor[], text?: string) => {
       if (anchors.length === 0) return
-      if (type === 'text' && !text?.trim()) return
+      if ((type === 'text' || type === 'callout') && !text?.trim()) return
+      if (type === 'priceNote' && text === undefined) return
+      if (
+        type === 'polyline' &&
+        (anchors.length < 2 ||
+          !anchors[0] ||
+          !anchors.some(
+            (anchor) =>
+              anchor.time !== anchors[0]!.time ||
+              anchor.price !== anchors[0]!.price,
+          ))
+      ) {
+        drawingPreviewRef.current = null
+        polylineDrawingRef.current = null
+        schedule()
+        return
+      }
+      if (type === 'arrowLine') {
+        const scene = drawingSceneRef.current
+        const first = anchors[0]
+        const second = anchors[1]
+        const viewport = stateRef.current.viewport ?? scene?.viewport
+        const firstPoint =
+          scene && first && viewport
+            ? drawingAnchorToPoint(
+                first,
+                barsRef.current,
+                viewport,
+                scene.geometry,
+                scene.scale,
+              )
+            : null
+        const secondPoint =
+          scene && second && viewport
+            ? drawingAnchorToPoint(
+                second,
+                barsRef.current,
+                viewport,
+                scene.geometry,
+                scene.scale,
+              )
+            : null
+        if (
+          !firstPoint ||
+          !secondPoint ||
+          !arrowLineGeometryFor(firstPoint, secondPoint)
+        ) {
+          drawingPreviewRef.current = null
+          schedule()
+          return
+        }
+      }
       if (type === 'doubleTopBottomPattern' && !doubleTopBottomKind(anchors)) {
         drawingPreviewRef.current = null
         rectangleGestureRef.current = null
@@ -2467,13 +2601,24 @@ export function TradingChart({
         schedule()
         return
       }
+      const defaultStyle = isLineStyleDrawingType(type)
+        ? lineStyleDefaults[type]
+        : undefined
       const id = `drawing-${++drawingSequenceRef.current}`
       const object: DrawingObject = {
         id,
         type,
         anchors,
-        style: { color: chartTheme.crosshairColor, lineWidth: 1.5 },
-        ...(type === 'text' ? { text: text!.trim() } : {}),
+        style: defaultStyle ?? {
+          color: chartTheme.crosshairColor,
+          lineWidth: type === 'highlighter' ? 8 : 1.5,
+          ...(isLineStyleDrawingType(type)
+            ? { lineStyle: 'solid' as const }
+            : {}),
+        },
+        ...(type === 'text' || type === 'callout' || type === 'priceNote'
+          ? { text: (text ?? '').trim() }
+          : {}),
         ...(type === 'fibonacciRetracement'
           ? { fibLevels: createDefaultFibonacciLevels() }
           : {}),
@@ -2481,6 +2626,10 @@ export function TradingChart({
         hidden: false,
       }
       drawingPreviewRef.current = null
+      brushDrawingRef.current = null
+      polylineDrawingRef.current = null
+      pendingPolylineTouchTapRef.current = null
+      lastPolylineTouchTapRef.current = null
       rectangleGestureRef.current = null
       updateDrawingState((previous) => ({
         ...previous,
@@ -2495,8 +2644,25 @@ export function TradingChart({
       }))
       schedule()
     },
-    [chartTheme.crosshairColor, schedule, updateDrawingState],
+    [
+      chartTheme.crosshairColor,
+      lineStyleDefaults,
+      schedule,
+      updateDrawingState,
+    ],
   )
+
+  const finishPolyline = useCallback(() => {
+    const anchors = polylineDrawingRef.current
+    if (!anchors) return false
+    polylineDrawingRef.current = null
+    pendingPolylineTouchTapRef.current = null
+    lastPolylineTouchTapRef.current = null
+    drawingPreviewRef.current = null
+    commitDrawing('polyline', anchors)
+    schedule()
+    return true
+  }, [commitDrawing, schedule])
 
   const selectDrawing = useCallback(
     (id: string) =>
@@ -2526,7 +2692,13 @@ export function TradingChart({
     (id: string, text: string) =>
       updateDrawingState((previous) => {
         const target = previous.objects.find((object) => object.id === id)
-        if (target?.type !== 'text' || target.text === text) return previous
+        if (
+          (target?.type !== 'text' &&
+            target?.type !== 'callout' &&
+            target?.type !== 'priceNote') ||
+          target.text === text
+        )
+          return previous
         return {
           ...previous,
           objects: previous.objects.map((object) =>
@@ -2536,6 +2708,47 @@ export function TradingChart({
       }),
     [updateDrawingState],
   )
+  const updateDrawingStyle = useCallback(
+    (
+      id: string,
+      style: DrawingObject['style'],
+      useForFutureDrawings = false,
+    ) => {
+      const target = drawingStateRef.current.objects.find(
+        (object) => object.id === id,
+      )
+      updateDrawingState((previous) => {
+        const target = previous.objects.find((object) => object.id === id)
+        if (
+          !target ||
+          (target.style.color === style.color &&
+            target.style.lineWidth === style.lineWidth &&
+            target.style.lineStyle === style.lineStyle)
+        )
+          return previous
+        return {
+          ...previous,
+          objects: previous.objects.map((object) =>
+            object.id === id ? { ...object, style } : object,
+          ),
+        }
+      })
+      if (useForFutureDrawings && target && isLineStyleDrawingType(target.type))
+        setLineStyleDefaults((previous) => ({
+          ...previous,
+          [target.type]: style,
+        }))
+    },
+    [updateDrawingState],
+  )
+  const resetLineStyleDefault = useCallback((type: LineStyleDrawingType) => {
+    setLineStyleDefaults((previous) => {
+      if (previous[type] === undefined) return previous
+      const next = { ...previous }
+      delete next[type]
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     priceRef.current = priceScale
@@ -2559,6 +2772,10 @@ export function TradingChart({
 
   useLayoutEffect(() => {
     drawingPreviewRef.current = null
+    brushDrawingRef.current = null
+    polylineDrawingRef.current = null
+    pendingPolylineTouchTapRef.current = null
+    lastPolylineTouchTapRef.current = null
     drawingDragRef.current = null
     rectangleGestureRef.current = null
     measurementRef.current = null
@@ -3115,7 +3332,7 @@ export function TradingChart({
   const drawingAnchorAt = (
     x: number,
     y: number,
-    magnet = drawingStateRef.current.magnet,
+    magnetMode = drawingStateRef.current.magnetMode,
   ): DrawingAnchor | null => {
     const state = stateRef.current
     const scene = drawingSceneRef.current
@@ -3127,7 +3344,7 @@ export function TradingChart({
       state.viewport,
       scene.geometry,
       scene.scale,
-      magnet,
+      magnetMode,
     )
   }
 
@@ -3231,6 +3448,7 @@ export function TradingChart({
         stateRef.current.crosshair = null
         drawingDragRef.current = null
         drawingPreviewRef.current = null
+        brushDrawingRef.current = null
         if (measurementRef.current?.dragging) measurementRef.current = null
         rectangleGestureRef.current = null
         if (metrics) {
@@ -3321,12 +3539,23 @@ export function TradingChart({
       const anchor = drawingAnchorAt(
         x,
         y,
-        drawing.tool !== 'zoomIn' && drawing.magnet,
+        drawing.tool !== 'zoomIn' ? drawing.magnetMode : 'off',
       )
       if (!anchor) return
       stateRef.current.dragClientX = null
       stateRef.current.crosshair = { x, y }
-      if (drawing.tool === 'measure') {
+      if (drawing.tool === 'brush' || drawing.tool === 'highlighter') {
+        brushDrawingRef.current = {
+          tool: drawing.tool,
+          pointerId: event.pointerId,
+          anchors: [anchor],
+          points: [{ x, y }],
+        }
+        drawingPreviewRef.current = { type: drawing.tool, anchors: [anchor] }
+        rectangleGestureRef.current = null
+        event.preventDefault()
+        schedule()
+      } else if (drawing.tool === 'measure') {
         const info = feedData.info
         const tickSize =
           info && info.priceScale > 0 && info.minMove > 0
@@ -3345,8 +3574,109 @@ export function TradingChart({
         drawingPreviewRef.current = null
         rectangleGestureRef.current = null
         setPendingTextAnchor(anchor)
+        setPendingCalloutAnchors(null)
+        setPendingPriceNoteAnchors(null)
         setActiveDialog('textAnnotation')
         schedule()
+      } else if (drawing.tool === 'callout') {
+        const preview = drawingPreviewRef.current
+        if (preview?.type === 'callout' && preview.anchors.length > 0) {
+          setPendingTextAnchor(null)
+          setPendingCalloutAnchors([preview.anchors[0]!, anchor])
+          drawingPreviewRef.current = {
+            type: 'callout',
+            anchors: [preview.anchors[0]!, anchor],
+          }
+          setActiveDialog('textAnnotation')
+        } else {
+          setPendingCalloutAnchors(null)
+          drawingPreviewRef.current = { type: 'callout', anchors: [anchor] }
+        }
+        rectangleGestureRef.current = null
+        schedule()
+      } else if (drawing.tool === 'priceNote') {
+        const preview = drawingPreviewRef.current
+        if (preview?.type === 'priceNote' && preview.anchors.length > 0) {
+          setPendingTextAnchor(null)
+          setPendingCalloutAnchors(null)
+          setPendingPriceNoteAnchors([preview.anchors[0]!, anchor])
+          drawingPreviewRef.current = {
+            type: 'priceNote',
+            anchors: [preview.anchors[0]!, anchor],
+          }
+          setActiveDialog('textAnnotation')
+        } else {
+          setPendingCalloutAnchors(null)
+          setPendingPriceNoteAnchors(null)
+          drawingPreviewRef.current = { type: 'priceNote', anchors: [anchor] }
+        }
+        rectangleGestureRef.current = null
+        schedule()
+      } else if (drawing.tool === 'arrowLine') {
+        if (drawingPreviewRef.current?.type === 'arrowLine') {
+          commitDrawing('arrowLine', [
+            drawingPreviewRef.current.anchors[0]!,
+            anchor,
+          ])
+        } else {
+          drawingPreviewRef.current = { type: 'arrowLine', anchors: [anchor] }
+          schedule()
+        }
+      } else if (drawing.tool === 'polyline') {
+        const session = polylineDrawingRef.current
+        const lastAnchor = session?.at(-1)
+        const scene = drawingSceneRef.current
+        const viewport = stateRef.current.viewport ?? scene?.viewport
+        const lastPoint =
+          scene && lastAnchor && viewport
+            ? drawingAnchorToPoint(
+                lastAnchor,
+                barsRef.current,
+                viewport,
+                scene.geometry,
+                scene.scale,
+              )
+            : null
+        const touchDoubleTap =
+          event.pointerType === 'touch' &&
+          !!session &&
+          session.length >= 2 &&
+          !!lastPolylineTouchTapRef.current &&
+          isDoubleTap(lastPolylineTouchTapRef.current, {
+            x,
+            y,
+            time: event.timeStamp,
+          }) &&
+          Math.hypot(
+            x - lastPolylineTouchTapRef.current.x,
+            y - lastPolylineTouchTapRef.current.y,
+          ) <= 2
+        if (touchDoubleTap) {
+          finishPolyline()
+          event.preventDefault()
+          return
+        }
+        if (session) {
+          if (!lastPoint || Math.hypot(x - lastPoint.x, y - lastPoint.y) >= 2)
+            session.push(anchor)
+        } else {
+          polylineDrawingRef.current = [anchor]
+        }
+        if (event.pointerType === 'touch')
+          pendingPolylineTouchTapRef.current = {
+            pointerId: event.pointerId,
+            origin: { x, y },
+            moved: false,
+          }
+        drawingPreviewRef.current = {
+          type: 'polyline',
+          anchors: [...(polylineDrawingRef.current ?? [])],
+        }
+        rectangleGestureRef.current = null
+        event.preventDefault()
+        schedule()
+      } else if (drawing.tool === 'priceLabel') {
+        commitDrawing('priceLabel', [anchor])
       } else if (isIconMarkerType(drawing.tool)) {
         commitDrawing(drawing.tool, [anchor])
       } else if (drawing.tool === 'zoomIn') {
@@ -3430,7 +3760,7 @@ export function TradingChart({
           type: drawing.tool,
           anchors: [anchor],
           snapped:
-            drawing.magnet &&
+            drawing.magnetMode !== 'off' &&
             scene !== null &&
             Math.abs(scene.scale.toY(anchor.price) - y) > 0.5,
         }
@@ -3460,6 +3790,14 @@ export function TradingChart({
         scene.scale,
         8,
         drawing.hideAll,
+        (price) =>
+          formatPrimaryPriceLabel(
+            scene.scale,
+            scene.step,
+            price,
+            scene.pricePrecision,
+            scene.symbolPricePrecision,
+          ),
       )
     if (hit) {
       barClickCandidateRef.current = null
@@ -3502,11 +3840,13 @@ export function TradingChart({
         ...previous,
         selectedId: hit.objectId,
       }))
-      if (object && pointer && !object.locked && !drawing.lockAll)
+      const dragPointer =
+        hit.anchorIndex === null ? drawingAnchorAt(x, y, 'off') : pointer
+      if (object && dragPointer && !object.locked && !drawing.lockAll)
         drawingDragRef.current = {
           objectId: object.id,
           anchorIndex: hit.anchorIndex,
-          pointer,
+          pointer: dragPointer,
           anchors: object.anchors,
           verticalOnly,
           historyRecorded: false,
@@ -3527,6 +3867,16 @@ export function TradingChart({
     const rect = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
+    const pendingPolylineTap = pendingPolylineTouchTapRef.current
+    if (
+      pendingPolylineTap &&
+      pendingPolylineTap.pointerId === event.pointerId &&
+      Math.hypot(
+        x - pendingPolylineTap.origin.x,
+        y - pendingPolylineTap.origin.y,
+      ) > LONG_PRESS_MOVE_TOLERANCE
+    )
+      pendingPolylineTap.moved = true
     const clickCandidate = barClickCandidateRef.current
     if (
       clickCandidate &&
@@ -3717,7 +4067,13 @@ export function TradingChart({
       return
     }
     if (drawingDragRef.current) {
-      const pointer = drawingAnchorAt(x, y)
+      const pointer = drawingAnchorAt(
+        x,
+        y,
+        drawingDragRef.current.anchorIndex === null
+          ? 'off'
+          : drawing.magnetMode,
+      )
       if (pointer) dragSelectedDrawing(pointer)
       state.crosshair = { x, y }
       schedule()
@@ -3731,11 +4087,59 @@ export function TradingChart({
       schedule()
       return
     }
+    const brushSession = brushDrawingRef.current
+    if (
+      (drawing.tool === 'brush' || drawing.tool === 'highlighter') &&
+      drawing.tool === brushSession?.tool &&
+      brushSession?.pointerId === event.pointerId
+    ) {
+      const anchor = drawingAnchorAt(x, y, drawing.magnetMode)
+      const lastPoint = brushSession.points.at(-1)
+      if (anchor && lastPoint && shouldAppendBrushPoint(lastPoint, { x, y })) {
+        brushSession.anchors.push(anchor)
+        brushSession.points.push({ x, y })
+        drawingPreviewRef.current = {
+          type: brushSession.tool,
+          anchors: [...brushSession.anchors],
+        }
+      }
+      state.crosshair = { x, y }
+      schedule()
+      return
+    }
+    const polylineSession = polylineDrawingRef.current
+    if (drawing.tool === 'polyline' && polylineSession) {
+      const anchor = drawingAnchorAt(x, y, drawing.magnetMode)
+      const lastAnchor = polylineSession.at(-1)
+      const scene = drawingSceneRef.current
+      const viewport = stateRef.current.viewport ?? scene?.viewport
+      const lastPoint =
+        scene && lastAnchor && viewport
+          ? drawingAnchorToPoint(
+              lastAnchor,
+              barsRef.current,
+              viewport,
+              scene.geometry,
+              scene.scale,
+            )
+          : null
+      const anchors = [...polylineSession]
+      if (
+        anchor &&
+        lastPoint &&
+        Math.hypot(x - lastPoint.x, y - lastPoint.y) >= 2
+      )
+        anchors.push(anchor)
+      drawingPreviewRef.current = { type: 'polyline', anchors }
+      state.crosshair = { x, y }
+      schedule()
+      return
+    }
     if (drawing.tool !== 'cursor' && drawingPreviewRef.current) {
       const anchor = drawingAnchorAt(
         x,
         y,
-        drawing.tool !== 'zoomIn' && drawing.magnet,
+        drawing.tool !== 'zoomIn' ? drawing.magnetMode : 'off',
       )
       if (anchor) {
         const preview = drawingPreviewRef.current
@@ -3764,7 +4168,7 @@ export function TradingChart({
           anchors,
           snapped:
             drawing.tool !== 'zoomIn' &&
-            drawing.magnet &&
+            drawing.magnetMode !== 'off' &&
             Math.abs(drawingSceneRef.current!.scale.toY(anchor.price) - y) >
               0.5,
         }
@@ -3846,6 +4250,29 @@ export function TradingChart({
       schedule()
       return
     }
+    const touchPress = touchPressRef.current
+    const pendingPolylineTap = pendingPolylineTouchTapRef.current
+    if (
+      isTouch &&
+      pendingPolylineTap &&
+      pendingPolylineTap.pointerId === event.pointerId
+    ) {
+      pendingPolylineTouchTapRef.current = null
+      if (
+        !pendingPolylineTap.moved &&
+        !touchPress?.triggered &&
+        drawingStateRef.current.tool === 'polyline' &&
+        polylineDrawingRef.current
+      ) {
+        lastPolylineTouchTapRef.current = {
+          x: pendingPolylineTap.origin.x,
+          y: pendingPolylineTap.origin.y,
+          time: event.timeStamp,
+        }
+      } else {
+        lastPolylineTouchTapRef.current = null
+      }
+    }
     const pendingDrawingTap = pendingTouchDrawingTapRef.current
     if (isTouch && pendingDrawingTap?.pointerId === event.pointerId) {
       pendingTouchDrawingTapRef.current = null
@@ -3858,7 +4285,6 @@ export function TradingChart({
         lastTouchDrawingTapRef.current = null
       }
     }
-    const touchPress = touchPressRef.current
     if (isTouch && touchPress?.pointerId === event.pointerId) {
       window.clearTimeout(touchPress.timer)
       touchPressRef.current = null
@@ -3928,11 +4354,35 @@ export function TradingChart({
     const rect = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
+    const brushSession = brushDrawingRef.current
+    if (
+      (drawingStateRef.current.tool === 'brush' ||
+        drawingStateRef.current.tool === 'highlighter') &&
+      drawingStateRef.current.tool === brushSession?.tool &&
+      brushSession?.pointerId === event.pointerId
+    ) {
+      const anchor = drawingAnchorAt(x, y, drawingStateRef.current.magnetMode)
+      const lastPoint = brushSession.points.at(-1)
+      if (anchor && lastPoint && shouldAppendBrushPoint(lastPoint, { x, y })) {
+        brushSession.anchors.push(anchor)
+        brushSession.points.push({ x, y })
+      }
+      brushDrawingRef.current = null
+      if (isBrushStrokeValid(brushSession.points))
+        commitDrawing(brushSession.tool, brushSession.anchors)
+      else {
+        drawingPreviewRef.current = null
+        schedule()
+      }
+      stateRef.current.crosshair = { x, y }
+      schedule()
+      return
+    }
     if (drawingStateRef.current.tool === 'zoomIn') {
       const gesture = rectangleGestureRef.current
       const preview = drawingPreviewRef.current
       const start = preview?.type === 'rectangle' ? preview.anchors[0] : null
-      const end = drawingAnchorAt(x, y, false) ?? preview?.anchors.at(-1)
+      const end = drawingAnchorAt(x, y, 'off') ?? preview?.anchors.at(-1)
       const scene = drawingSceneRef.current
       if (
         gesture?.moved &&
@@ -4081,6 +4531,7 @@ export function TradingChart({
     drawingDragRef.current = null
     rectangleGestureRef.current = null
     drawingPreviewRef.current = null
+    brushDrawingRef.current = null
     if (measurementRef.current?.dragging) measurementRef.current = null
     if (isTouch && touchPointersRef.current.size === 0)
       touchSequenceConsumedRef.current = false
@@ -4183,6 +4634,15 @@ export function TradingChart({
   }
 
   const onPlotKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.key === 'Enter' &&
+      drawingStateRef.current.tool === 'polyline' &&
+      polylineDrawingRef.current
+    ) {
+      finishPolyline()
+      event.preventDefault()
+      return
+    }
     if (
       (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
       !event.altKey &&
@@ -4289,6 +4749,10 @@ export function TradingChart({
         event.preventDefault()
       } else if (drawingPreviewRef.current) {
         drawingPreviewRef.current = null
+        brushDrawingRef.current = null
+        polylineDrawingRef.current = null
+        pendingPolylineTouchTapRef.current = null
+        lastPolylineTouchTapRef.current = null
         rectangleGestureRef.current = null
         schedule()
         event.preventDefault()
@@ -4316,6 +4780,11 @@ export function TradingChart({
       setPriceScale((prev) => ({ ...prev, manualRange: null }))
       return
     }
+    if (drawingStateRef.current.tool === 'polyline') {
+      finishPolyline()
+      event.preventDefault()
+      return
+    }
     if (drawingStateRef.current.tool !== 'cursor') return
     const scene = drawingSceneRef.current
     const rect = event.currentTarget.getBoundingClientRect()
@@ -4331,6 +4800,14 @@ export function TradingChart({
         scene.scale,
         8,
         drawingStateRef.current.hideAll,
+        (price) =>
+          formatPrimaryPriceLabel(
+            scene.scale,
+            scene.step,
+            price,
+            scene.pricePrecision,
+            scene.symbolPricePrecision,
+          ),
       )
     )
       return
@@ -4445,6 +4922,7 @@ export function TradingChart({
       const { action } = command
       if (action.type === 'drawing') {
         drawingPreviewRef.current = null
+        brushDrawingRef.current = null
         rectangleGestureRef.current = null
         updateDrawingState((previous) => ({ ...previous, tool: action.tool }))
         schedule()
@@ -4667,17 +5145,15 @@ export function TradingChart({
           tool={drawingState.tool}
           onToolChange={(tool) => {
             drawingPreviewRef.current = null
+            brushDrawingRef.current = null
             rectangleGestureRef.current = null
             measurementRef.current = null
             updateDrawingState((previous) => ({ ...previous, tool }))
             schedule()
           }}
-          magnet={drawingState.magnet}
-          onMagnetChange={() =>
-            updateDrawingState((previous) => ({
-              ...previous,
-              magnet: !previous.magnet,
-            }))
+          magnetMode={drawingState.magnetMode}
+          onMagnetModeChange={(magnetMode) =>
+            updateDrawingState((previous) => ({ ...previous, magnetMode }))
           }
           stayInDrawingMode={drawingState.stayInDrawingMode}
           onStayInDrawingModeChange={() =>
@@ -4992,6 +5468,7 @@ export function TradingChart({
                 }}
                 onAddTextNote={() => {
                   drawingPreviewRef.current = null
+                  brushDrawingRef.current = null
                   rectangleGestureRef.current = null
                   updateDrawingState((previous) => ({
                     ...previous,
@@ -5080,6 +5557,9 @@ export function TradingChart({
             onToggleLocked={(id) => toggleDrawing(id, 'locked')}
             onRemove={removeDrawing}
             onUpdateText={updateTextDrawing}
+            onUpdateStyle={updateDrawingStyle}
+            lineStyleDefaults={lineStyleDefaults}
+            onResetLineStyleDefault={resetLineStyleDefault}
             onUpdateFibonacciLevels={(id, fibLevels) =>
               updateDrawingState((previous) => ({
                 ...previous,
@@ -5089,26 +5569,63 @@ export function TradingChart({
               }))
             }
           />
-          {activeDialog === 'textAnnotation' && pendingTextAnchor && (
-            <TextAnnotationDialog
-              open
-              triggerRef={stageRef}
-              variables={variables}
-              onClose={() => {
-                setPendingTextAnchor(null)
-                setActiveDialog(null)
-                updateDrawingState((previous) => ({
-                  ...previous,
-                  tool: 'cursor',
-                }))
-              }}
-              onSave={(text) => {
-                commitDrawing('text', [pendingTextAnchor], text)
-                setPendingTextAnchor(null)
-                setActiveDialog(null)
-              }}
-            />
-          )}
+          {activeDialog === 'textAnnotation' &&
+            (pendingTextAnchor ||
+              pendingCalloutAnchors ||
+              pendingPriceNoteAnchors) && (
+              <TextAnnotationDialog
+                key={
+                  pendingPriceNoteAnchors
+                    ? 'price-note'
+                    : pendingCalloutAnchors
+                      ? 'callout'
+                      : 'text'
+                }
+                open
+                triggerRef={stageRef}
+                variables={variables}
+                title={
+                  pendingPriceNoteAnchors
+                    ? 'Price Note'
+                    : pendingCalloutAnchors
+                      ? 'Callout text'
+                      : undefined
+                }
+                fieldLabel={pendingPriceNoteAnchors ? 'Note' : undefined}
+                saveLabel={
+                  pendingPriceNoteAnchors
+                    ? 'Save Price Note'
+                    : pendingCalloutAnchors
+                      ? 'Save callout'
+                      : undefined
+                }
+                allowEmpty={pendingPriceNoteAnchors !== null}
+                onClose={() => {
+                  drawingPreviewRef.current = null
+                  setPendingTextAnchor(null)
+                  setPendingCalloutAnchors(null)
+                  setPendingPriceNoteAnchors(null)
+                  setActiveDialog(null)
+                  updateDrawingState((previous) => ({
+                    ...previous,
+                    tool: 'cursor',
+                  }))
+                  schedule()
+                }}
+                onSave={(text) => {
+                  if (pendingCalloutAnchors)
+                    commitDrawing('callout', pendingCalloutAnchors, text)
+                  else if (pendingPriceNoteAnchors)
+                    commitDrawing('priceNote', pendingPriceNoteAnchors, text)
+                  else if (pendingTextAnchor)
+                    commitDrawing('text', [pendingTextAnchor], text)
+                  setPendingTextAnchor(null)
+                  setPendingCalloutAnchors(null)
+                  setPendingPriceNoteAnchors(null)
+                  setActiveDialog(null)
+                }}
+              />
+            )}
           <GoToDialog
             open={activeDialog === 'goTo'}
             triggerRef={goToTriggerRef}

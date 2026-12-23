@@ -66,4 +66,34 @@ describe('TextAnnotationDialog', () => {
     expect(onClose).toHaveBeenCalledOnce()
     expect(onSave).not.toHaveBeenCalled()
   })
+
+  it('supports Callout-specific text labels and save action', () => {
+    const onSave = vi.fn()
+    renderDialog({
+      title: 'Callout text',
+      fieldLabel: 'Callout text',
+      saveLabel: 'Save callout',
+      onSave,
+    })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Callout text' }), {
+      target: { value: 'Resistance' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save callout' }))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith('Resistance')
+  })
+
+  it('allows an empty Price Note because its price value is automatic', () => {
+    const onSave = vi.fn()
+    renderDialog({
+      title: 'Price Note',
+      fieldLabel: 'Note',
+      saveLabel: 'Save Price Note',
+      allowEmpty: true,
+      onSave,
+    })
+    const save = screen.getByRole('button', { name: 'Save Price Note' })
+    expect(save).not.toBeDisabled()
+    fireEvent.click(save)
+    expect(onSave).toHaveBeenCalledExactlyOnceWith('')
+  })
 })

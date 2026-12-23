@@ -1,10 +1,17 @@
 import { useRef, useState, type RefObject } from 'react'
 import type { ThemeVariables } from '../theme.js'
 import { createDefaultFibonacciLevels } from '../drawings/fibonacci.js'
-import type { DrawingObject, FibonacciLevelConfig } from '../drawings/types.js'
+import type {
+  DrawingObject,
+  DrawingStyle,
+  FibonacciLevelConfig,
+  LineStyleDrawingType,
+} from '../drawings/types.js'
+import { isLineStyleDrawingType } from '../drawings/types.js'
 import { HideIcon, LockIcon, RemoveIcon } from '../icons.js'
 import { Dialog } from './Dialog.js'
 import { FibonacciLevelEditor } from './FibonacciLevelEditor.js'
+import { LineDrawingStyleEditor } from './LineDrawingStyleEditor.js'
 
 export interface ObjectTreeDialogProps {
   open: boolean
@@ -24,6 +31,13 @@ export interface ObjectTreeDialogProps {
     id: string,
     levels: readonly FibonacciLevelConfig[],
   ) => void
+  lineStyleDefaults?: Partial<Record<LineStyleDrawingType, DrawingStyle>>
+  onUpdateStyle?: (
+    id: string,
+    style: DrawingStyle,
+    useForFutureDrawings?: boolean,
+  ) => void
+  onResetLineStyleDefault?: (type: LineStyleDrawingType) => void
 }
 
 export function ObjectTreeDialog({
@@ -41,13 +55,18 @@ export function ObjectTreeDialog({
   onRemove,
   onUpdateText,
   onUpdateFibonacciLevels,
+  onUpdateStyle,
+  lineStyleDefaults = {},
+  onResetLineStyleDefault,
 }: ObjectTreeDialogProps) {
   const [editingFibonacciId, setEditingFibonacciId] = useState<string | null>(
     null,
   )
   const [editingTextId, setEditingTextId] = useState<string | null>(null)
+  const [editingStyleId, setEditingStyleId] = useState<string | null>(null)
   const [textDraft, setTextDraft] = useState('')
   const settingsButtonRefs = useRef(new Map<string, HTMLButtonElement>())
+  const styleEditButtonRefs = useRef(new Map<string, HTMLButtonElement>())
   const textEditButtonRefs = useRef(new Map<string, HTMLButtonElement>())
   const editingFibonacci = objects.find(
     (object) => object.id === editingFibonacciId,
@@ -61,9 +80,14 @@ export function ObjectTreeDialog({
     setEditingTextId(null)
     textEditButtonRefs.current.get(id)?.focus()
   }
+  const closeStyleEditor = (id: string) => {
+    setEditingStyleId(null)
+    styleEditButtonRefs.current.get(id)?.focus()
+  }
   const closeDialog = () => {
     setEditingFibonacciId(null)
     setEditingTextId(null)
+    setEditingStyleId(null)
     onClose()
   }
 
@@ -85,12 +109,17 @@ export function ObjectTreeDialog({
               {objects.map((object, index) => {
                 const typeLabel = {
                   trendLine: 'Trend line',
+                  arrowLine: 'Arrow line',
+                  polyline: 'Polyline',
+                  curve: 'Curve',
+                  doubleCurve: 'Double Curve',
                   horizontalLine: 'Horizontal line',
                   horizontalRay: 'Horizontal Ray',
                   verticalLine: 'Vertical line',
                   crossLine: 'Cross line',
                   extendedLine: 'Extended line',
                   parallelChannel: 'Parallel channel',
+                  gannBox: 'Gann Box',
                   pitchfork: "Andrews' Pitchfork",
                   trianglePattern: 'Triangle pattern',
                   headAndShouldersPattern: 'Head and Shoulders pattern',
@@ -107,6 +136,17 @@ export function ObjectTreeDialog({
                   longPosition: 'Long position',
                   shortPosition: 'Short position',
                   fibonacciFan: 'Fibonacci Fan',
+                  fibonacciArcs: 'Fibonacci Arcs',
+                  fibonacciCircles: 'Fibonacci Circles',
+                  fibonacciSpiral: 'Fibonacci Spiral',
+                  fibonacciWedge: 'Fibonacci Wedge',
+                  brush: 'Brush',
+                  highlighter: 'Highlighter',
+                  callout: 'Callout',
+                  priceLabel: 'Price label',
+                  priceNote: 'Price Note',
+                  gannFan: 'Gann Fan',
+                  fibonacciChannel: 'Fibonacci Channel',
                   fibonacciTimeZones: 'Fibonacci Time Zones',
                   fibonacciRetracement: 'Fibonacci retracement',
                   fibonacciExtension: 'Trend-Based Fib Extension',
@@ -121,15 +161,33 @@ export function ObjectTreeDialog({
                   object.type === 'fibonacciRetracement' &&
                   onUpdateFibonacciLevels !== undefined
                 const hasTextEditor =
-                  object.type === 'text' && onUpdateText !== undefined
+                  (object.type === 'text' ||
+                    object.type === 'callout' ||
+                    object.type === 'priceNote') &&
+                  onUpdateText !== undefined
+                const lineStyleType = isLineStyleDrawingType(object.type)
+                  ? object.type
+                  : null
+                const hasLineStyleSettings =
+                  lineStyleType !== null && onUpdateStyle !== undefined
+                const hasLineStyleDefault =
+                  lineStyleType !== null &&
+                  lineStyleDefaults[lineStyleType] !== undefined
                 const editingText = editingTextId === object.id
+                const editingStyle = editingStyleId === object.id
                 return (
                   <li
                     key={object.id}
                     role="treeitem"
+                    aria-label={`${name}${object.hidden || hideAll ? ', Hidden' : ''}${object.locked || lockAll ? ', Locked' : ''}`}
                     aria-selected={selectedId === object.id}
                     data-has-settings={
-                      hasFibSettings || hasTextEditor ? 'true' : undefined
+                      hasFibSettings ||
+                      hasTextEditor ||
+                      hasLineStyleSettings ||
+                      hasLineStyleDefault
+                        ? 'true'
+                        : undefined
                     }
                   >
                     <button
@@ -138,6 +196,7 @@ export function ObjectTreeDialog({
                       onClick={() => {
                         setEditingFibonacciId(null)
                         setEditingTextId(null)
+                        setEditingStyleId(null)
                         onSelect?.(object.id)
                       }}
                     >
@@ -158,6 +217,7 @@ export function ObjectTreeDialog({
                         onClick={(event) => {
                           onSelect?.(object.id)
                           setEditingFibonacciId(null)
+                          setEditingStyleId(null)
                           textEditButtonRefs.current.set(
                             object.id,
                             event.currentTarget,
@@ -181,11 +241,36 @@ export function ObjectTreeDialog({
                         aria-expanded={editingFibonacciId === object.id}
                         onClick={(event) => {
                           onSelect?.(object.id)
+                          setEditingStyleId(null)
                           settingsButtonRefs.current.set(
                             object.id,
                             event.currentTarget,
                           )
                           setEditingFibonacciId(object.id)
+                        }}
+                      >
+                        Settings
+                      </button>
+                    )}
+                    {hasLineStyleSettings && (
+                      <button
+                        ref={(button) => {
+                          if (button)
+                            styleEditButtonRefs.current.set(object.id, button)
+                          else styleEditButtonRefs.current.delete(object.id)
+                        }}
+                        type="button"
+                        aria-label={`Settings for ${name}`}
+                        aria-expanded={editingStyle}
+                        onClick={(event) => {
+                          onSelect?.(object.id)
+                          setEditingFibonacciId(null)
+                          setEditingTextId(null)
+                          styleEditButtonRefs.current.set(
+                            object.id,
+                            event.currentTarget,
+                          )
+                          setEditingStyleId(object.id)
                         }}
                       >
                         Settings
@@ -221,13 +306,15 @@ export function ObjectTreeDialog({
                         onSubmit={(event) => {
                           event.preventDefault()
                           const value = textDraft.trim()
-                          if (!value) return
+                          if (!value && object.type !== 'priceNote') return
                           onUpdateText?.(object.id, value)
                           closeTextEditor(object.id)
                         }}
                       >
                         <label className="tc-dialog__field">
-                          <span>Text</span>
+                          <span>
+                            {object.type === 'priceNote' ? 'Note' : 'Text'}
+                          </span>
                           <textarea
                             autoFocus
                             aria-label={`Text for ${name}`}
@@ -245,12 +332,42 @@ export function ObjectTreeDialog({
                           >
                             Cancel
                           </button>
-                          <button type="submit" disabled={!textDraft.trim()}>
+                          <button
+                            type="submit"
+                            disabled={
+                              !textDraft.trim() && object.type !== 'priceNote'
+                            }
+                          >
                             Save text
                           </button>
                         </div>
                       </form>
                     )}
+                    {editingStyle && onUpdateStyle && (
+                      <LineDrawingStyleEditor
+                        key={object.id}
+                        name={name}
+                        initialColor={object.style.color}
+                        initialLineWidth={object.style.lineWidth}
+                        initialLineStyle={object.style.lineStyle ?? 'solid'}
+                        onCancel={() => closeStyleEditor(object.id)}
+                        onSave={(style, useForFutureDrawings) => {
+                          onUpdateStyle(object.id, style, useForFutureDrawings)
+                          closeStyleEditor(object.id)
+                        }}
+                      />
+                    )}
+                    {hasLineStyleDefault &&
+                      onResetLineStyleDefault &&
+                      lineStyleType && (
+                        <button
+                          type="button"
+                          aria-label={`Reset default for ${typeLabel}`}
+                          onClick={() => onResetLineStyleDefault(lineStyleType)}
+                        >
+                          Reset default
+                        </button>
+                      )}
                   </li>
                 )
               })}

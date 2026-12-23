@@ -106,11 +106,12 @@ describe('QuickSearchDialog', () => {
       'true',
     )
     fireEvent.keyDown(input, { key: 'ArrowDown' })
-    expect(
-      screen.getByRole('option', { name: 'Horizontal line' }),
-    ).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('option', { name: 'Arrow line' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith('drawing.horizontalLine')
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('drawing.arrowLine')
     expect(screen.queryByRole('dialog', { name: 'Quick search' })).toBeNull()
   })
 

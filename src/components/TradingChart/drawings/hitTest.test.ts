@@ -4,8 +4,22 @@ import { barCentreX, createPriceScale, DEFAULT_PRICE_SCALE } from '../scale.js'
 import { drawingAnchorToPoint } from './coordinates.js'
 import { calculateFibonacciLevelPrice } from './fibonacci.js'
 import { fibonacciFanPathsFor } from './fibonacciFan.js'
+import { fibonacciChannelPathsFor } from './fibonacciChannel.js'
+import { gannFanPathsFor } from './gannFan.js'
+import { gannBoxGeometryFor } from './gannBox.js'
+import { fibonacciArcsGeometryFor } from './fibonacciArcs.js'
+import { fibonacciCirclesGeometryFor } from './fibonacciCircles.js'
+import { fibonacciSpiralGeometryFor } from './fibonacciSpiral.js'
+import { fibonacciWedgeGeometryFor } from './fibonacciWedge.js'
+import { brushPathPointsFor } from './brush.js'
 import { hitTestDrawing } from './hitTest.js'
 import { layoutTextAnnotation } from './textAnnotation.js'
+import { calloutGeometryFor } from './callout.js'
+import { priceLabelGeometryFor } from './priceLabel.js'
+import { priceNoteTextFor } from './priceNote.js'
+import { arrowLineGeometryFor } from './arrowLine.js'
+import { curvePointsFor } from './curve.js'
+import { doubleCurvePathsFor } from './doubleCurve.js'
 import { calculatePositionMetrics } from './positionMetrics.js'
 import { calculateAnchoredVwap } from './anchoredVwap.js'
 import { pitchforkGeometry } from './pitchfork.js'
@@ -845,6 +859,441 @@ describe('drawing hit testing', () => {
     ).toBeNull()
   })
 
+  it('hits Callout box and connector as one object while preserving two handles', () => {
+    const callout: DrawingObject = {
+      id: 'callout-note',
+      type: 'callout',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[2]!.time, price: 115 },
+      ],
+      style: { color: '#ffab00', lineWidth: 1 },
+      text: 'Resistance',
+      locked: false,
+      hidden: false,
+    }
+    const geometryForCallout = calloutGeometryFor(
+      callout.anchors,
+      callout.text!,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    expect(
+      hitTestDrawing(
+        geometryForCallout.box.x + geometryForCallout.box.width / 2,
+        geometryForCallout.box.y + geometryForCallout.box.height / 2,
+        [callout],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'callout-note', anchorIndex: null })
+    const connectorMiddle = {
+      x:
+        (geometryForCallout.connector[0].x +
+          geometryForCallout.connector[1].x) /
+        2,
+      y:
+        (geometryForCallout.connector[0].y +
+          geometryForCallout.connector[1].y) /
+        2,
+    }
+    expect(
+      hitTestDrawing(
+        connectorMiddle.x,
+        connectorMiddle.y,
+        [callout],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'callout-note', anchorIndex: null })
+    const target = drawingAnchorToPoint(
+      callout.anchors[0]!,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const box = drawingAnchorToPoint(
+      callout.anchors[1]!,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    expect(
+      hitTestDrawing(
+        target.x,
+        target.y,
+        [callout],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'callout-note', anchorIndex: 0 })
+    expect(
+      hitTestDrawing(box.x, box.y, [callout], bars, viewport, geometry, scale),
+    ).toEqual({ objectId: 'callout-note', anchorIndex: 1 })
+  })
+
+  it('hits a Price Label body and preserves its single price-point handle', () => {
+    const label: DrawingObject = {
+      id: 'price-label',
+      type: 'priceLabel',
+      anchors: [{ time: bars[2]!.time, price: 110 }],
+      style: { color: '#2962ff', lineWidth: 1.5 },
+      locked: false,
+      hidden: false,
+    }
+    const point = drawingAnchorToPoint(
+      label.anchors[0]!,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const priceText = '110.000'
+    const geometryForLabel = priceLabelGeometryFor(point, priceText, geometry)!
+    const formatter = () => priceText
+    expect(
+      hitTestDrawing(
+        geometryForLabel.box.x + geometryForLabel.box.width / 2,
+        geometryForLabel.box.y + geometryForLabel.box.height / 2,
+        [label],
+        bars,
+        viewport,
+        geometry,
+        scale,
+        8,
+        false,
+        formatter,
+      ),
+    ).toEqual({ objectId: 'price-label', anchorIndex: null })
+    expect(
+      hitTestDrawing(
+        point.x,
+        point.y,
+        [label],
+        bars,
+        viewport,
+        geometry,
+        scale,
+        8,
+        false,
+        formatter,
+      ),
+    ).toEqual({ objectId: 'price-label', anchorIndex: 0 })
+  })
+
+  it('hits Price Note text/connector and keeps both anchor handles', () => {
+    const priceNote: DrawingObject = {
+      id: 'price-note',
+      type: 'priceNote',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[2]!.time, price: 115 },
+      ],
+      style: { color: '#2962ff', lineWidth: 1.5 },
+      text: 'Support',
+      locked: false,
+      hidden: false,
+    }
+    const priceText = '100.00'
+    const displayText = priceNoteTextFor(priceText, priceNote.text!)
+    const geometryForNote = calloutGeometryFor(
+      priceNote.anchors,
+      displayText,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const formatter = () => priceText
+    expect(
+      hitTestDrawing(
+        geometryForNote.box.x + geometryForNote.box.width / 2,
+        geometryForNote.box.y + geometryForNote.box.height / 2,
+        [priceNote],
+        bars,
+        viewport,
+        geometry,
+        scale,
+        8,
+        false,
+        formatter,
+      ),
+    ).toEqual({ objectId: 'price-note', anchorIndex: null })
+    const target = drawingAnchorToPoint(
+      priceNote.anchors[0]!,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const box = drawingAnchorToPoint(
+      priceNote.anchors[1]!,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    expect(
+      hitTestDrawing(
+        target.x,
+        target.y,
+        [priceNote],
+        bars,
+        viewport,
+        geometry,
+        scale,
+        8,
+        false,
+        formatter,
+      ),
+    ).toEqual({ objectId: 'price-note', anchorIndex: 0 })
+    expect(
+      hitTestDrawing(
+        box.x,
+        box.y,
+        [priceNote],
+        bars,
+        viewport,
+        geometry,
+        scale,
+        8,
+        false,
+        formatter,
+      ),
+    ).toEqual({ objectId: 'price-note', anchorIndex: 1 })
+  })
+
+  it('hits the Arrow line shaft/head and keeps both endpoint handles', () => {
+    const arrowLine: DrawingObject = {
+      id: 'arrow-line',
+      type: 'arrowLine',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[2]!.time, price: 115 },
+      ],
+      style: { color: '#2962ff', lineWidth: 1.5 },
+      locked: false,
+      hidden: false,
+    }
+    const points = arrowLine.anchors.map((anchor) =>
+      drawingAnchorToPoint(anchor, bars, viewport, geometry, scale)!,
+    )
+    const arrow = arrowLineGeometryFor(points[0]!, points[1]!)!
+    const shaftMiddle = {
+      x: (arrow.shaft[0].x + arrow.shaft[1].x) / 2,
+      y: (arrow.shaft[0].y + arrow.shaft[1].y) / 2,
+    }
+    const headBaseMiddle = {
+      x: (arrow.head[1].x + arrow.head[2].x) / 2,
+      y: (arrow.head[1].y + arrow.head[2].y) / 2,
+    }
+    expect(
+      hitTestDrawing(
+        shaftMiddle.x,
+        shaftMiddle.y,
+        [arrowLine],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'arrow-line', anchorIndex: null })
+    expect(
+      hitTestDrawing(
+        headBaseMiddle.x,
+        headBaseMiddle.y,
+        [arrowLine],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'arrow-line', anchorIndex: null })
+    expect(
+      hitTestDrawing(
+        points[0]!.x,
+        points[0]!.y,
+        [arrowLine],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'arrow-line', anchorIndex: 0 })
+    expect(
+      hitTestDrawing(
+        points[1]!.x,
+        points[1]!.y,
+        [arrowLine],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'arrow-line', anchorIndex: 1 })
+  })
+
+  it('hits every Polyline segment and retains each vertex handle', () => {
+    const polyline: DrawingObject = {
+      id: 'polyline',
+      type: 'polyline',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[2]!.time, price: 115 },
+        { time: bars[4]!.time, price: 105 },
+      ],
+      style: { color: '#2962ff', lineWidth: 1.5 },
+      locked: false,
+      hidden: false,
+    }
+    const points = polyline.anchors.map((anchor) =>
+      drawingAnchorToPoint(anchor, bars, viewport, geometry, scale)!,
+    )
+    for (let index = 1; index < points.length; index++) {
+      const middle = {
+        x: (points[index - 1]!.x + points[index]!.x) / 2,
+        y: (points[index - 1]!.y + points[index]!.y) / 2,
+      }
+      expect(
+        hitTestDrawing(
+          middle.x,
+          middle.y,
+          [polyline],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'polyline', anchorIndex: null })
+    }
+    points.forEach((point, anchorIndex) => {
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [polyline],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'polyline', anchorIndex })
+    })
+  })
+
+  it('hits the Curve stroke and keeps start, end and control handles', () => {
+    const curve: DrawingObject = {
+      id: 'curve',
+      type: 'curve',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[4]!.time, price: 100 },
+        { time: bars[2]!.time, price: 110 },
+      ],
+      style: { color: '#2962ff', lineWidth: 1.5 },
+      locked: false,
+      hidden: false,
+    }
+    const points = curvePointsFor(
+      curve.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const middle = points[16]!
+    expect(
+      hitTestDrawing(
+        middle.x,
+        middle.y,
+        [curve],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'curve', anchorIndex: null })
+    const anchors = curve.anchors.map((anchor) =>
+      drawingAnchorToPoint(anchor, bars, viewport, geometry, scale)!,
+    )
+    anchors.forEach((point, anchorIndex) => {
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [curve],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'curve', anchorIndex })
+    })
+  })
+
+  it('hits both Double Curve paths and preserves all four anchors', () => {
+    const doubleCurve: DrawingObject = {
+      id: 'double-curve',
+      type: 'doubleCurve',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[4]!.time, price: 100 },
+        { time: bars[2]!.time, price: 110 },
+        { time: bars[2]!.time, price: 90 },
+      ],
+      style: { color: '#2962ff', lineWidth: 1.5 },
+      locked: false,
+      hidden: false,
+    }
+    const paths = doubleCurvePathsFor(
+      doubleCurve.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    for (const path of [paths.first, paths.second]) {
+      const point = path[16]!
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [doubleCurve],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'double-curve', anchorIndex: null })
+    }
+    const anchors = doubleCurve.anchors.map((anchor) =>
+      drawingAnchorToPoint(anchor, bars, viewport, geometry, scale)!,
+    )
+    anchors.forEach((point, anchorIndex) => {
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [doubleCurve],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'double-curve', anchorIndex })
+    })
+  })
+
   it('hits marker bodies beyond the anchor handle and tests all marker types', () => {
     const markerTypes = [
       'starMarker',
@@ -1311,6 +1760,578 @@ describe('drawing hit testing', () => {
         ),
       ).toEqual({ objectId: 'fan', anchorIndex })
     }
+  })
+
+  it('hits Fibonacci Arcs and both anchor handles', () => {
+    const arcs: DrawingObject = {
+      ...line,
+      id: 'fibonacci-arcs',
+      type: 'fibonacciArcs',
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[3]!.time, price: 120 },
+      ],
+    }
+    const arcGeometry = fibonacciArcsGeometryFor(
+      arcs.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const intersection = arcGeometry.arcs[1]!.intersection
+    expect(
+      hitTestDrawing(
+        intersection.x,
+        intersection.y,
+        [arcs],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'fibonacci-arcs', anchorIndex: null })
+    for (const [anchorIndex, anchor] of arcs.anchors.entries()) {
+      const point = drawingAnchorToPoint(
+        anchor,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )!
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [arcs],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'fibonacci-arcs', anchorIndex })
+    }
+  })
+
+  it('hit-tests Fibonacci Arcs when their origin is offscreen', () => {
+    const arcs: DrawingObject = {
+      ...line,
+      id: 'panned-fibonacci-arcs',
+      type: 'fibonacciArcs',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: 1_500_000, price: 120 },
+      ],
+    }
+    const pannedViewport = { ...viewport, rightOffset: 20 }
+    const arcGeometry = fibonacciArcsGeometryFor(
+      arcs.anchors,
+      bars,
+      pannedViewport,
+      geometry,
+      scale,
+    )!
+    const visiblePoint = arcGeometry.arcs[0]!.points.find(
+      (point) =>
+        point.x >= geometry.plotX &&
+        point.x <= geometry.plotX + geometry.plotWidth &&
+        point.y >= 0 &&
+        point.y <= geometry.plotHeight,
+    )!
+    expect(
+      hitTestDrawing(
+        visiblePoint.x,
+        visiblePoint.y,
+        [arcs],
+        bars,
+        pannedViewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'panned-fibonacci-arcs', anchorIndex: null })
+  })
+
+  it('hits Fibonacci Circles and both anchor handles', () => {
+    const circles: DrawingObject = {
+      ...line,
+      id: 'fibonacci-circles',
+      type: 'fibonacciCircles',
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[3]!.time, price: 120 },
+      ],
+    }
+    const circleGeometry = fibonacciCirclesGeometryFor(
+      circles.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const point = circleGeometry.circles[2]!.points[24]!
+    expect(
+      hitTestDrawing(
+        point.x,
+        point.y,
+        [circles],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'fibonacci-circles', anchorIndex: null })
+    for (const [anchorIndex, anchor] of circles.anchors.entries()) {
+      const handle = drawingAnchorToPoint(
+        anchor,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )!
+      expect(
+        hitTestDrawing(
+          handle.x,
+          handle.y,
+          [circles],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'fibonacci-circles', anchorIndex })
+    }
+  })
+
+  it('hits the Fibonacci Spiral curve and both anchor handles', () => {
+    const spiral: DrawingObject = {
+      ...line,
+      id: 'fibonacci-spiral',
+      type: 'fibonacciSpiral',
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[1]!.time, price: 110 },
+      ],
+    }
+    const spiralGeometry = fibonacciSpiralGeometryFor(
+      spiral.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const curvePoint = spiralGeometry.points[4]!
+    expect(curvePoint.x).toBeGreaterThanOrEqual(geometry.plotX)
+    expect(curvePoint.x).toBeLessThanOrEqual(
+      geometry.plotX + geometry.plotWidth,
+    )
+    expect(curvePoint.y).toBeGreaterThanOrEqual(0)
+    expect(curvePoint.y).toBeLessThanOrEqual(geometry.plotHeight)
+    expect(
+      hitTestDrawing(
+        curvePoint.x,
+        curvePoint.y,
+        [spiral],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'fibonacci-spiral', anchorIndex: null })
+    for (const [anchorIndex, anchor] of spiral.anchors.entries()) {
+      const handle = drawingAnchorToPoint(
+        anchor,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )!
+      expect(
+        hitTestDrawing(
+          handle.x,
+          handle.y,
+          [spiral],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'fibonacci-spiral', anchorIndex })
+    }
+  })
+
+  it('hits Fibonacci Wedge arc levels and its filled region', () => {
+    const wedge: DrawingObject = {
+      ...line,
+      id: 'fibonacci-wedge',
+      type: 'fibonacciWedge',
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[3]!.time, price: 120 },
+      ],
+    }
+    const wedgeGeometry = fibonacciWedgeGeometryFor(
+      wedge.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const levelPoint = wedgeGeometry.levels[3]!.points[8]!
+    expect(
+      hitTestDrawing(
+        levelPoint.x,
+        levelPoint.y,
+        [wedge],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'fibonacci-wedge', anchorIndex: null })
+
+    const unitIntersection = wedgeGeometry.levels[5]!.intersection
+    const fillPoint = {
+      x:
+        wedgeGeometry.center.x +
+        (unitIntersection.x - wedgeGeometry.center.x) * 0.3,
+      y:
+        wedgeGeometry.center.y +
+        (unitIntersection.y - wedgeGeometry.center.y) * 0.3,
+    }
+    expect(
+      hitTestDrawing(
+        fillPoint.x,
+        fillPoint.y,
+        [wedge],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'fibonacci-wedge', anchorIndex: null })
+  })
+
+  it('hits a Brush path as one object and does not expose sample handles', () => {
+    const brush: DrawingObject = {
+      ...line,
+      id: 'brush-path',
+      type: 'brush',
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[2]!.time, price: 110 },
+        { time: bars[3]!.time, price: 105 },
+      ],
+    }
+    const path = brushPathPointsFor(
+      brush.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )
+    const sample = {
+      x: (path[0]!.x + path[1]!.x) / 2,
+      y: (path[0]!.y + path[1]!.y) / 2,
+    }
+    expect(
+      hitTestDrawing(
+        sample.x,
+        sample.y,
+        [brush],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'brush-path', anchorIndex: null })
+    expect(
+      hitTestDrawing(
+        path[1]!.x,
+        path[1]!.y,
+        [brush],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'brush-path', anchorIndex: null })
+  })
+
+  it('hits a Highlighter path as one object without sample handles', () => {
+    const highlighter: DrawingObject = {
+      ...line,
+      id: 'highlighter-path',
+      type: 'highlighter',
+      style: { color: '#fbc02d', lineWidth: 8 },
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[2]!.time, price: 110 },
+        { time: bars[3]!.time, price: 105 },
+      ],
+    }
+    const path = brushPathPointsFor(
+      highlighter.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )
+    const point = {
+      x: (path[0]!.x + path[1]!.x) / 2,
+      y: (path[0]!.y + path[1]!.y) / 2,
+    }
+    expect(
+      hitTestDrawing(
+        point.x,
+        point.y,
+        [highlighter],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'highlighter-path', anchorIndex: null })
+  })
+
+  it('hits Gann Fan rays and both calibration handles', () => {
+    const fan: DrawingObject = {
+      ...line,
+      id: 'gann-fan',
+      type: 'gannFan',
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[4]!.time, price: 120 },
+      ],
+    }
+    const path = gannFanPathsFor(
+      fan.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )[4]!
+    const [start, end] = path.segment
+    expect(
+      hitTestDrawing(
+        (start.x + end.x) / 2,
+        (start.y + end.y) / 2,
+        [fan],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'gann-fan', anchorIndex: null })
+    for (const [anchorIndex, anchor] of fan.anchors.entries()) {
+      const point = drawingAnchorToPoint(
+        anchor,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )!
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [fan],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'gann-fan', anchorIndex })
+    }
+  })
+
+  it('hit-tests Gann Fan rays when both anchors are offscreen', () => {
+    const fan: DrawingObject = {
+      ...line,
+      id: 'panned-gann-fan',
+      type: 'gannFan',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[1]!.time, price: 101 },
+      ],
+    }
+    const pannedViewport = { ...viewport, rightOffset: 20 }
+    const path = gannFanPathsFor(
+      fan.anchors,
+      bars,
+      pannedViewport,
+      geometry,
+      scale,
+    )[0]!
+    const x = geometry.plotX + geometry.plotWidth / 2
+    const ratio =
+      (x - path.segment[0].x) / (path.segment[1].x - path.segment[0].x)
+    const y =
+      path.segment[0].y + ratio * (path.segment[1].y - path.segment[0].y)
+
+    expect(
+      hitTestDrawing(x, y, [fan], bars, pannedViewport, geometry, scale),
+    ).toEqual({ objectId: 'panned-gann-fan', anchorIndex: null })
+  })
+
+  it('hits Gann Box interiors, grid lines and both corner handles', () => {
+    const box: DrawingObject = {
+      ...line,
+      id: 'gann-box',
+      type: 'gannBox',
+      anchors: [
+        { time: bars[1]!.time, price: 100 },
+        { time: bars[4]!.time, price: 120 },
+      ],
+    }
+    const boxGeometry = gannBoxGeometryFor(
+      box.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )!
+    const center = {
+      x: (boxGeometry.rectangle[0].x + boxGeometry.rectangle[2].x) / 2,
+      y: (boxGeometry.rectangle[0].y + boxGeometry.rectangle[2].y) / 2,
+    }
+    expect(
+      hitTestDrawing(
+        center.x,
+        center.y,
+        [box],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'gann-box', anchorIndex: null })
+    for (const [anchorIndex, anchor] of box.anchors.entries()) {
+      const point = drawingAnchorToPoint(
+        anchor,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )!
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [box],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'gann-box', anchorIndex })
+    }
+  })
+
+  it('hit-tests a Gann Box that crosses the plot with offscreen corners', () => {
+    const box: DrawingObject = {
+      ...line,
+      id: 'offscreen-gann-box',
+      type: 'gannBox',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: 1_500_000, price: 140 },
+      ],
+    }
+    const pannedViewport = { ...viewport, rightOffset: 20 }
+    const boxGeometry = gannBoxGeometryFor(
+      box.anchors,
+      bars,
+      pannedViewport,
+      geometry,
+      scale,
+    )!
+    const x = geometry.plotX + geometry.plotWidth / 2
+    const y = (boxGeometry.rectangle[0].y + boxGeometry.rectangle[2].y) / 2
+
+    expect(
+      hitTestDrawing(x, y, [box], bars, pannedViewport, geometry, scale),
+    ).toEqual({ objectId: 'offscreen-gann-box', anchorIndex: null })
+  })
+
+  it('hits Fibonacci Channel levels and all three anchor handles', () => {
+    const channel: DrawingObject = {
+      ...line,
+      id: 'fibonacci-channel',
+      type: 'fibonacciChannel',
+      anchors: [
+        { time: 60_000, price: 100 },
+        { time: 240_000, price: 120 },
+        { time: 120_000, price: 115 },
+      ],
+    }
+    const path = fibonacciChannelPathsFor(
+      channel.anchors,
+      bars,
+      viewport,
+      geometry,
+      scale,
+    )[6]!
+    const [start, end] = path.segment
+    expect(
+      hitTestDrawing(
+        (start.x + end.x) / 2,
+        (start.y + end.y) / 2,
+        [channel],
+        bars,
+        viewport,
+        geometry,
+        scale,
+      ),
+    ).toEqual({ objectId: 'fibonacci-channel', anchorIndex: null })
+    for (const [anchorIndex, anchor] of channel.anchors.entries()) {
+      const point = drawingAnchorToPoint(
+        anchor,
+        bars,
+        viewport,
+        geometry,
+        scale,
+      )!
+      expect(
+        hitTestDrawing(
+          point.x,
+          point.y,
+          [channel],
+          bars,
+          viewport,
+          geometry,
+          scale,
+        ),
+      ).toEqual({ objectId: 'fibonacci-channel', anchorIndex })
+    }
+  })
+
+  it('hit-tests Fibonacci Channel rays when their anchors are offscreen', () => {
+    const channel: DrawingObject = {
+      ...line,
+      id: 'panned-fibonacci-channel',
+      type: 'fibonacciChannel',
+      anchors: [
+        { time: bars[0]!.time, price: 100 },
+        { time: bars[1]!.time, price: 101 },
+        { time: bars[2]!.time, price: 106 },
+      ],
+    }
+    const pannedViewport = { ...viewport, rightOffset: 20 }
+    const path = fibonacciChannelPathsFor(
+      channel.anchors,
+      bars,
+      pannedViewport,
+      geometry,
+      scale,
+    )[0]!
+    const x = geometry.plotX + geometry.plotWidth / 2
+    const ratio =
+      (x - path.segment[0].x) / (path.segment[1].x - path.segment[0].x)
+    const y =
+      path.segment[0].y + ratio * (path.segment[1].y - path.segment[0].y)
+    expect(
+      hitTestDrawing(x, y, [channel], bars, pannedViewport, geometry, scale),
+    ).toEqual({ objectId: 'panned-fibonacci-channel', anchorIndex: null })
   })
 
   it('hits Fibonacci Time Zones at projected source-bar indices', () => {

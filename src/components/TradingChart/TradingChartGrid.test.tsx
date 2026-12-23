@@ -14,6 +14,12 @@ import type { TradingChartGridLayout } from './TradingChartGrid.js'
 import type { Interval } from './intervals.js'
 import type { TimeRange } from './model.js'
 import type { PriceRange } from './scale.js'
+import type {
+  DrawingMagnetMode,
+  DrawingStyle,
+  LineStyleDrawingType,
+} from './drawings/types.js'
+import { parseLayoutState, serializeLayoutState } from './layoutState.js'
 import { TradingChartGridPanelContext } from './TradingChartGridPanelContext.js'
 import type {
   ChartGridWorkspaceRecord,
@@ -148,6 +154,124 @@ function memoryWorkspaceStorage(): ChartGridWorkspaceStorage {
       records.delete(id)
     },
   }
+}
+
+function StyleDefaultsWorkspacePanel({
+  symbol,
+  defaults,
+  magnetMode,
+  stayInDrawingMode,
+  lockAll,
+  hideAll,
+}: {
+  symbol: string
+  defaults: Partial<Record<LineStyleDrawingType, DrawingStyle>>
+  magnetMode: DrawingMagnetMode
+  stayInDrawingMode: boolean
+  lockAll: boolean
+  hideAll: boolean
+}) {
+  const [current, setCurrent] = useState(defaults)
+  const [currentMagnetMode, setCurrentMagnetMode] = useState(magnetMode)
+  const [currentStayInDrawingMode, setCurrentStayInDrawingMode] =
+    useState(stayInDrawingMode)
+  const [currentLockAll, setCurrentLockAll] = useState(lockAll)
+  const [currentHideAll, setCurrentHideAll] = useState(hideAll)
+  const context = useContext(TradingChartGridPanelContext)
+  useEffect(() => {
+    if (!context) return
+    return context.register({
+      capture: () =>
+        serializeLayoutState({
+          symbol,
+          interval: '5m',
+          chartStyle: 'candles',
+          theme: 'light',
+          priceScale: {
+            mode: 'regular',
+            side: 'right',
+            inverted: false,
+            manualRange: null,
+          },
+          displayTimeZone: 'UTC',
+          sessionMode: 'regular',
+          showOHLC: true,
+          showChange: true,
+          showVolume: true,
+          showVolumeOverlay: true,
+          showHorizontalGrid: true,
+          showVerticalGrid: true,
+          showLastPriceLine: true,
+          indicators: [],
+          drawings: [],
+          magnetMode: currentMagnetMode,
+          stayInDrawingMode: currentStayInDrawingMode,
+          lockAll: currentLockAll,
+          hideAll: currentHideAll,
+          drawingStyleDefaults: current,
+        }),
+      prepareRestore: async (content) => {
+        const restored = parseLayoutState(content)
+        return () => {
+          setCurrent(restored.drawingStyleDefaults ?? {})
+          setCurrentMagnetMode(restored.magnetMode)
+          setCurrentStayInDrawingMode(restored.stayInDrawingMode)
+          setCurrentLockAll(restored.lockAll)
+          setCurrentHideAll(restored.hideAll)
+        }
+      },
+      canSyncSymbol: () => true,
+      getSymbol: () => symbol,
+      setSyncedSymbol: () => {},
+      setSyncedCrosshairTime: () => {},
+      setSyncedInterval: () => {},
+      setSyncedPriceRange: () => {},
+      setSyncedTimeRange: () => {},
+    })
+  }, [
+    context,
+    current,
+    currentHideAll,
+    currentLockAll,
+    currentMagnetMode,
+    currentStayInDrawingMode,
+    symbol,
+  ])
+  return (
+    <div>
+      <output data-testid={`line-defaults-${symbol}`}>
+        {JSON.stringify(current)}
+      </output>
+      <output data-testid={`magnet-mode-${symbol}`}>{currentMagnetMode}</output>
+      <output data-testid={`stay-mode-${symbol}`}>
+        {String(currentStayInDrawingMode)}
+      </output>
+      <output data-testid={`lock-all-${symbol}`}>
+        {String(currentLockAll)}
+      </output>
+      <output data-testid={`hide-all-${symbol}`}>
+        {String(currentHideAll)}
+      </output>
+      <button type="button" onClick={() => setCurrent({})}>
+        Clear {symbol} defaults
+      </button>
+      <button type="button" onClick={() => setCurrentMagnetMode('off')}>
+        Set {symbol} Magnet Off
+      </button>
+      <button type="button" onClick={() => setCurrentStayInDrawingMode(false)}>
+        Disable {symbol} Stay in drawing mode
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setCurrentLockAll(false)
+          setCurrentHideAll(false)
+        }}
+      >
+        Clear {symbol} global modes
+      </button>
+    </div>
+  )
 }
 
 describe('TradingChartGrid', () => {
@@ -862,5 +986,182 @@ describe('TradingChartGrid', () => {
         }),
       ).toBeInTheDocument(),
     )
+  })
+
+  it('persists drawing preferences independently in workspace panel layouts', async () => {
+    const storage = memoryWorkspaceStorage()
+    const demoDefaults = {
+      trendLine: {
+        color: '#1255aa',
+        lineWidth: 2,
+        lineStyle: 'dashed' as const,
+      },
+    }
+    const acmeDefaults = {
+      trendLine: {
+        color: '#aa5522',
+        lineWidth: 2,
+        lineStyle: 'dotted' as const,
+      },
+    }
+    const { container } = render(
+      <TradingChartGrid defaultLayout="twoColumns" gridLayoutStorage={storage}>
+        <StyleDefaultsWorkspacePanel
+          symbol="DEMO"
+          defaults={demoDefaults}
+          magnetMode="strong"
+          stayInDrawingMode
+          lockAll
+          hideAll={false}
+        />
+        <StyleDefaultsWorkspacePanel
+          symbol="ACME"
+          defaults={acmeDefaults}
+          magnetMode="weak"
+          stayInDrawingMode={false}
+          lockAll={false}
+          hideAll
+        />
+      </TradingChartGrid>,
+    )
+    const panels = Array.from(
+      container.querySelectorAll<HTMLElement>('.tc-chart-grid__panel'),
+    )
+    const saveWorkspace = async (name: string, saveAsNew: boolean) => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Save chart grid layout' }),
+      )
+      fireEvent.change(
+        await screen.findByRole('textbox', { name: 'Workspace name' }),
+        {
+          target: { value: name },
+        },
+      )
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: saveAsNew ? 'Save as new' : 'Save workspace',
+        }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Save chart grid layout' }),
+        ).toBeNull(),
+      )
+    }
+    const loadWorkspace = async (name: string) => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Chart grid layouts' }),
+      )
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Load workspace ${name}` }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Chart grid layouts' }),
+        ).toBeNull(),
+      )
+    }
+
+    const save = await screen.findByRole('button', {
+      name: 'Save chart grid layout',
+    })
+    await waitFor(() => expect(save).toBeEnabled())
+    await saveWorkspace('Panel defaults', false)
+    const saved = (await storage.get((await storage.list())[0]!.id))!
+    const savedPanels = (JSON.parse(saved.content) as { panels: string[] })
+      .panels
+    expect(
+      parseLayoutState(savedPanels[0]!).drawingStyleDefaults?.trendLine,
+    ).toEqual(demoDefaults.trendLine)
+    expect(
+      parseLayoutState(savedPanels[1]!).drawingStyleDefaults?.trendLine,
+    ).toEqual(acmeDefaults.trendLine)
+    expect(parseLayoutState(savedPanels[0]!).magnetMode).toBe('strong')
+    expect(parseLayoutState(savedPanels[1]!).magnetMode).toBe('weak')
+    expect(parseLayoutState(savedPanels[0]!).stayInDrawingMode).toBe(true)
+    expect(parseLayoutState(savedPanels[1]!).stayInDrawingMode).toBe(false)
+    expect(parseLayoutState(savedPanels[0]!).lockAll).toBe(true)
+    expect(parseLayoutState(savedPanels[0]!).hideAll).toBe(false)
+    expect(parseLayoutState(savedPanels[1]!).lockAll).toBe(false)
+    expect(parseLayoutState(savedPanels[1]!).hideAll).toBe(true)
+
+    fireEvent.click(
+      within(panels[0]!).getByRole('button', { name: 'Clear DEMO defaults' }),
+    )
+    fireEvent.click(
+      within(panels[1]!).getByRole('button', { name: 'Clear ACME defaults' }),
+    )
+    fireEvent.click(
+      within(panels[0]!).getByRole('button', { name: 'Set DEMO Magnet Off' }),
+    )
+    fireEvent.click(
+      within(panels[1]!).getByRole('button', { name: 'Set ACME Magnet Off' }),
+    )
+    fireEvent.click(
+      within(panels[0]!).getByRole('button', {
+        name: 'Disable DEMO Stay in drawing mode',
+      }),
+    )
+    fireEvent.click(
+      within(panels[1]!).getByRole('button', {
+        name: 'Disable ACME Stay in drawing mode',
+      }),
+    )
+    fireEvent.click(
+      within(panels[0]!).getByRole('button', {
+        name: 'Clear DEMO global modes',
+      }),
+    )
+    fireEvent.click(
+      within(panels[1]!).getByRole('button', {
+        name: 'Clear ACME global modes',
+      }),
+    )
+    expect(screen.getByTestId('line-defaults-DEMO')).toHaveTextContent('{}')
+    expect(screen.getByTestId('line-defaults-ACME')).toHaveTextContent('{}')
+    expect(screen.getByTestId('magnet-mode-DEMO')).toHaveTextContent('off')
+    expect(screen.getByTestId('magnet-mode-ACME')).toHaveTextContent('off')
+    expect(screen.getByTestId('stay-mode-DEMO')).toHaveTextContent('false')
+    expect(screen.getByTestId('stay-mode-ACME')).toHaveTextContent('false')
+    expect(screen.getByTestId('lock-all-DEMO')).toHaveTextContent('false')
+    expect(screen.getByTestId('hide-all-DEMO')).toHaveTextContent('false')
+    expect(screen.getByTestId('lock-all-ACME')).toHaveTextContent('false')
+    expect(screen.getByTestId('hide-all-ACME')).toHaveTextContent('false')
+    await loadWorkspace('Panel defaults')
+    await waitFor(() => {
+      expect(screen.getByTestId('line-defaults-DEMO')).toHaveTextContent(
+        JSON.stringify(demoDefaults),
+      )
+      expect(screen.getByTestId('line-defaults-ACME')).toHaveTextContent(
+        JSON.stringify(acmeDefaults),
+      )
+      expect(screen.getByTestId('magnet-mode-DEMO')).toHaveTextContent('strong')
+      expect(screen.getByTestId('magnet-mode-ACME')).toHaveTextContent('weak')
+      expect(screen.getByTestId('stay-mode-DEMO')).toHaveTextContent('true')
+      expect(screen.getByTestId('stay-mode-ACME')).toHaveTextContent('false')
+      expect(screen.getByTestId('lock-all-DEMO')).toHaveTextContent('true')
+      expect(screen.getByTestId('hide-all-DEMO')).toHaveTextContent('false')
+      expect(screen.getByTestId('lock-all-ACME')).toHaveTextContent('false')
+      expect(screen.getByTestId('hide-all-ACME')).toHaveTextContent('true')
+    })
+    await saveWorkspace('Panel defaults restored', true)
+    const restored = (await storage.get((await storage.list())[1]!.id))!
+    const restoredPanels = (
+      JSON.parse(restored.content) as { panels: string[] }
+    ).panels
+    expect(
+      parseLayoutState(restoredPanels[0]!).drawingStyleDefaults?.trendLine,
+    ).toEqual(demoDefaults.trendLine)
+    expect(
+      parseLayoutState(restoredPanels[1]!).drawingStyleDefaults?.trendLine,
+    ).toEqual(acmeDefaults.trendLine)
+    expect(parseLayoutState(restoredPanels[0]!).magnetMode).toBe('strong')
+    expect(parseLayoutState(restoredPanels[1]!).magnetMode).toBe('weak')
+    expect(parseLayoutState(restoredPanels[0]!).stayInDrawingMode).toBe(true)
+    expect(parseLayoutState(restoredPanels[1]!).stayInDrawingMode).toBe(false)
+    expect(parseLayoutState(restoredPanels[0]!).lockAll).toBe(true)
+    expect(parseLayoutState(restoredPanels[0]!).hideAll).toBe(false)
+    expect(parseLayoutState(restoredPanels[1]!).lockAll).toBe(false)
+    expect(parseLayoutState(restoredPanels[1]!).hideAll).toBe(true)
   })
 })
