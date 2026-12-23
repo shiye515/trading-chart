@@ -1,0 +1,85 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-width: 0;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow-x: hidden;
+  color: #0f0f0f;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.mobile-playground {
+  width: 100%;
+  min-width: 0;
+}
+
+.mobile-playground__header {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e0e3eb;
+  font-size: 14px;
+}
+
+.mobile-playground__header a {
+  flex: none;
+  color: #2962ff;
+  font-size: 12px;
+}
+
+.mobile-playground__intro {
+  margin: 0;
+  padding: 12px;
+  color: #5d606b;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.mobile-playground__chart {
+  width: 100%;
+  height: clamp(440px, 68dvh, 680px);
+  min-width: 0;
+}
+
+.mobile-playground__scroll-area {
+  min-height: 60dvh;
+  padding: 20px 16px 48px;
+  background: #f3f3f3;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.mobile-playground__scroll-area h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    color: #d1d4dc;
+    background: #131722;
+  }
+
+  .mobile-playground__header {
+    border-color: #2a2e39;
+  }
+
+  .mobile-playground__intro {
+    color: #9598a1;
+  }
+
+  .mobile-playground__scroll-area {
+    background: #1f1f1f;
+  }
+}
