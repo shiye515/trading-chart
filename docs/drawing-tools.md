@@ -1,7 +1,5 @@
 # Drawing tools
 
-## Drawings
-
 The left toolbar provides Trend line, Arrow line, Polyline, Horizontal line, Horizontal Ray, Vertical line,
 Cross line, Extended line, Ray, Rectangle, Ellipse, Parallel Channel, Gann Box, Andrews' Pitchfork, Triangle pattern,
 Head and Shoulders, Double Top/Bottom, Elliott Impulse Wave, Elliott Correction Wave, Fibonacci retracement, Fibonacci Fan, Fibonacci Arcs, Fibonacci Circles, Fibonacci Spiral, Fibonacci Wedge, Gann Fan, Fibonacci Channel, Fibonacci Time Zones and Trend-Based Fib Extension tools. Annotation tools provides Text, Callout, Price Label, Price Note, Brush and Highlighter; Icons provides
@@ -207,3 +205,420 @@ the Object tree's **Edit text** action to change a note. Text annotations stay
 attached to their UTC time and raw price, can be moved, hidden, locked or removed,
 and participate in Undo/Redo and saved chart layouts. Cancel or press Escape in
 the editor to discard a new note.
+
+## Keyboard shortcuts
+
+| Input                                   | Context                              | Action                                                                     |
+| --------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
+| `Escape`                                | A drawing preview is active          | Cancel the unfinished preview                                              |
+| `Escape`                                | Polyline or Brush stroke in progress | Cancel the open path                                                       |
+| `Escape`                                | Text/Callout/Price Note editor       | Discard a new note                                                         |
+| `Escape`                                | Measure tool active                  | Clear the measurement (see [measurement-tools.md](./measurement-tools.md)) |
+| `Enter`                                 | Polyline in progress                 | Finish the open path                                                       |
+| Double-click / touch double-tap         | Polyline in progress                 | Finish the open path                                                       |
+| `Delete`                                | A drawing is selected                | Remove the current selection                                               |
+| `Cmd/Ctrl+Z`                            | Any                                  | Undo one committed drawing change (up to 50 steps)                         |
+| `Cmd+Shift+Z`, `Ctrl+Shift+Z`, `Ctrl+Y` | Any                                  | Redo one undone drawing change                                             |
+
+## Anchor count per tool
+
+The chart commits each drawing after a fixed number of anchors. The counts below
+come from `multiAnchorCount` in `src/components/TradingChart/TradingChart.tsx`
+and from the two-click, one-click and drag-based tools in the same file.
+
+| Clicks         | Tools                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1              | Text, Price Label, Horizontal line, Horizontal Ray, Vertical line, Cross line, Anchored VWAP (snapped to the nearest bar), Icon markers (Star, Flag, Circle, Arrow)                                                                     |
+| 2              | Trend line, Arrow line, Ray, Extended line, Gann Fan, Fibonacci retracement, Fibonacci Fan, Fibonacci Arcs, Fibonacci Circles, Fibonacci Spiral, Fibonacci Wedge, Fibonacci Time Zones, Fixed Range Volume Profile (two different bars) |
+| Press and drag | Rectangle, Ellipse, Gann Box (opposite corners), Brush, Highlighter, Price range                                                                                                                                                        |
+| 3              | Parallel Channel, Andrews' Pitchfork, Triangle pattern, Double Top/Bottom, Fibonacci Channel, Trend-Based Fib Extension, Curve                                                                                                          |
+| 4              | Elliott Correction Wave, Double Curve                                                                                                                                                                                                   |
+| 5              | Head and Shoulders                                                                                                                                                                                                                      |
+| 6              | Elliott Impulse Wave                                                                                                                                                                                                                    |
+| Unlimited      | Polyline (finish with Enter, double-click or touch double-tap), Callout (2 points + text dialog), Price Note (2 points + text dialog)                                                                                                   |
+
+## Public API surface
+
+The published package exports **no** drawing-specific props, callbacks or types.
+All drawing behavior lives inside `<TradingChart />` and its saved layouts. The
+only public prop that affects drawings is `layoutStorage`, which controls where
+**Save chart layout** writes drawing objects:
+
+```ts
+// From src/components/TradingChart/TradingChart.tsx
+export interface TradingChartProps {
+  // … chart, data and indicator props (see chart-api.md) …
+  /** Uses a custom layout store; `null` disables browser layout persistence. */
+  layoutStorage?: LayoutStorage | null
+}
+```
+
+```ts
+// From src/components/TradingChart/layouts.ts
+export interface ChartLayoutSummary {
+  /** Stable identifier used to load or delete this layout. */
+  id: string
+  /** User-visible layout name. */
+  name: string
+  /** Last save time in UTC milliseconds. */
+  updatedAt: number
+}
+
+/** Opaque, versioned JSON content for one saved chart layout. */
+export interface ChartLayoutRecord extends ChartLayoutSummary {
+  /** Serialized chart-owned settings; storage adapters should treat it as opaque. */
+  content: string
+}
+
+/** Asynchronous storage used by the chart's save and layout-management controls. */
+export interface LayoutStorage {
+  /** Return layout metadata for the manager list. */
+  list(): Promise<readonly ChartLayoutSummary[]>
+  /** Return a saved layout, or null when the id is absent. */
+  get(id: string): Promise<ChartLayoutRecord | null>
+  /** Store or replace a record using its stable id. */
+  save(record: ChartLayoutRecord): Promise<void>
+  /** Remove a saved layout by id. */
+  delete(id: string): Promise<void>
+}
+```
+
+`ChartLayoutRecord`, `ChartLayoutSummary` and `LayoutStorage` are re-exported
+from the package root (`@shiye515/trading-chart`); see `src/index.ts`. The saved
+`content` string is versioned and opaque. Internally it carries the drawing
+objects, `magnetMode`, `stayInDrawingMode`, `lockAll`, `hideAll` and the
+per-tool line-style defaults, so adapters must persist it verbatim.
+
+There is no imperative ref API for drawings: the drawing tool, selection,
+magnet mode and Object tree actions are reachable only through the chart's own
+toolbar UI.
+
+### Demo: a chart whose layouts (including drawings) persist in memory
+
+```tsx
+import { TradingChart } from '@shiye515/trading-chart'
+import type {
+  ChartLayoutRecord,
+  ChartLayoutSummary,
+  LayoutStorage,
+} from '@shiye515/trading-chart'
+
+const memory = new Map<string, ChartLayoutRecord>()
+
+const layoutStorage: LayoutStorage = {
+  async list(): Promise<readonly ChartLayoutSummary[]> {
+    return [...memory.values()].map(({ id, name, updatedAt }) => ({
+      id,
+      name,
+      updatedAt,
+    }))
+  },
+  async get(id: string): Promise<ChartLayoutRecord | null> {
+    return memory.get(id) ?? null
+  },
+  async save(record: ChartLayoutRecord): Promise<void> {
+    // `record.content` is opaque: store it exactly as received.
+    memory.set(record.id, record)
+  },
+  async delete(id: string): Promise<void> {
+    memory.delete(id)
+  },
+}
+
+export function PersistedChart(): React.ReactElement {
+  return <TradingChart layoutStorage={layoutStorage} />
+}
+```
+
+### Demo: disable layout persistence entirely
+
+```tsx
+import { TradingChart } from '@shiye515/trading-chart'
+
+export function SessionOnlyChart(): React.ReactElement {
+  // `null` disables the default localStorage adapter; drawings last for the
+  // current mount only.
+  return <TradingChart layoutStorage={null} />
+}
+```
+
+## Internal drawing model
+
+The types below live in `src/components/TradingChart/drawings/types.ts`. They
+are **not** exported from the package root; the published `content` blob is the
+only supported interchange format. They are documented here for contributors
+who work inside the repository and for tests that import them from `src/`.
+
+```ts
+/** UTC milliseconds and raw price, independent of the current viewport. */
+export interface DrawingAnchor {
+  time: number
+  price: number
+}
+
+export type DrawingLinePattern = 'solid' | 'dashed' | 'dotted'
+
+export interface DrawingStyle {
+  color: string
+  lineWidth: number
+  lineStyle?: DrawingLinePattern
+}
+
+/** Per-level settings owned by one Fibonacci retracement object. */
+export interface FibonacciLevelConfig {
+  coefficient: number
+  visible: boolean
+  label: string
+  /** `null` inherits the drawing object's color. */
+  color: string | null
+}
+
+export interface DrawingObject {
+  id: string
+  type: DrawingType
+  anchors: readonly DrawingAnchor[]
+  style: DrawingStyle
+  text?: string
+  fibLevels?: readonly FibonacciLevelConfig[]
+  locked: boolean
+  hidden: boolean
+}
+
+export interface DrawingState {
+  objects: readonly DrawingObject[]
+  selectedId: string | null
+  tool: DrawingTool
+  stayInDrawingMode: boolean
+  magnetMode: DrawingMagnetMode
+  lockAll: boolean
+  hideAll: boolean
+}
+```
+
+The tool and type unions, in the same file:
+
+```ts
+export type IconMarkerType =
+  'starMarker' | 'flagMarker' | 'circleMarker' | 'arrowMarker'
+export type PositionDrawingType = 'longPosition' | 'shortPosition'
+
+export type DrawingType =
+  | 'trendLine'
+  | 'arrowLine'
+  | 'polyline'
+  | 'curve'
+  | 'doubleCurve'
+  | 'horizontalLine'
+  | 'horizontalRay'
+  | 'verticalLine'
+  | 'crossLine'
+  | 'extendedLine'
+  | 'parallelChannel'
+  | 'gannBox'
+  | 'pitchfork'
+  | 'trianglePattern'
+  | 'headAndShouldersPattern'
+  | 'doubleTopBottomPattern'
+  | 'elliottImpulseWave'
+  | 'elliottCorrectionWave'
+  | 'fibonacciExtension'
+  | 'ray'
+  | 'rectangle'
+  | 'ellipse'
+  | 'fibonacciFan'
+  | 'fibonacciArcs'
+  | 'fibonacciCircles'
+  | 'fibonacciSpiral'
+  | 'fibonacciWedge'
+  | 'brush'
+  | 'highlighter'
+  | 'callout'
+  | 'priceLabel'
+  | 'priceNote'
+  | 'gannFan'
+  | 'fibonacciChannel'
+  | 'fibonacciTimeZones'
+  | 'fibonacciRetracement'
+  | 'text'
+  | 'priceRange'
+  | 'datePriceRange'
+  | 'anchoredVwap'
+  | 'fixedRangeVolumeProfile'
+  | PositionDrawingType
+  | IconMarkerType
+
+export type DrawingTool = 'cursor' | 'measure' | 'zoomIn' | DrawingType
+
+export type DrawingMagnetMode = 'off' | 'weak' | 'strong'
+
+/** Line tools whose color, width and pattern are user-configurable. */
+export type LineStyleDrawingType = Extract<
+  DrawingType,
+  | 'trendLine'
+  | 'arrowLine'
+  | 'polyline'
+  | 'curve'
+  | 'doubleCurve'
+  | 'horizontalLine'
+  | 'horizontalRay'
+  | 'verticalLine'
+  | 'crossLine'
+  | 'extendedLine'
+  | 'ray'
+>
+```
+
+Type-guard helpers exported from the same module:
+
+```ts
+export function isLineStyleDrawingType(
+  type: string,
+): type is LineStyleDrawingType
+
+export function isPositionDrawingType(type: string): type is PositionDrawingType
+
+export function isIconMarkerType(type: string): type is IconMarkerType
+```
+
+### Demo: classifying a persisted drawing type (internal API)
+
+```tsx
+// Internal module — import inside this repository, not from the package root.
+import {
+  isIconMarkerType,
+  isLineStyleDrawingType,
+  isPositionDrawingType,
+  type DrawingType,
+} from './src/components/TradingChart/drawings/types.js'
+
+export function describeType(type: DrawingType): string {
+  if (isLineStyleDrawingType(type)) return 'line tool'
+  if (isPositionDrawingType(type)) return 'long/short position'
+  if (isIconMarkerType(type)) return 'icon marker'
+  return 'other drawing'
+}
+
+describeType('trendLine') // 'line tool'
+describeType('longPosition') // 'long/short position'
+describeType('starMarker') // 'icon marker'
+```
+
+## Internal drawing history
+
+Undo/Redo is implemented in `src/components/TradingChart/drawings/history.ts`
+(internal only). Each committed change pushes one deep-cloned snapshot; history
+holds at most 50 past and 50 future entries.
+
+```ts
+export const MAX_DRAWING_HISTORY_ENTRIES = 50
+
+export interface DrawingHistorySnapshot {
+  objects: readonly DrawingObject[]
+  selectedId: string | null
+}
+
+export interface DrawingHistory {
+  past: readonly DrawingHistorySnapshot[]
+  future: readonly DrawingHistorySnapshot[]
+}
+
+/** Create an empty history with no undo or redo entries. */
+export function createDrawingHistory(): DrawingHistory
+
+/** Add one pre-change snapshot and start a new branch after Undo. */
+export function recordDrawingHistory(
+  history: DrawingHistory,
+  snapshot: DrawingHistorySnapshot,
+): DrawingHistory
+
+/** Move one snapshot from Undo to Redo without changing the current state. */
+export function undoDrawingHistory(
+  history: DrawingHistory,
+  current: DrawingHistorySnapshot,
+): { history: DrawingHistory; snapshot: DrawingHistorySnapshot | null }
+
+/** Move one snapshot from Redo back to Undo without changing the current state. */
+export function redoDrawingHistory(
+  history: DrawingHistory,
+  current: DrawingHistorySnapshot,
+): { history: DrawingHistory; snapshot: DrawingHistorySnapshot | null }
+```
+
+`undoDrawingHistory` returns `snapshot: null` when there is nothing to undo; the
+chart then leaves the current objects untouched.
+
+### Demo: bounded undo/redo (internal API)
+
+```tsx
+// Internal module — import inside this repository, not from the package root.
+import {
+  createDrawingHistory,
+  recordDrawingHistory,
+  undoDrawingHistory,
+  type DrawingHistorySnapshot,
+} from './src/components/TradingChart/drawings/history.js'
+
+const empty: DrawingHistorySnapshot = { objects: [], selectedId: null }
+let history = createDrawingHistory()
+
+history = recordDrawingHistory(history, empty) // one committed change
+const result = undoDrawingHistory(history, empty)
+history = result.history
+result.snapshot // the restored snapshot, or null when `past` was empty
+```
+
+## Internal Fibonacci level helpers
+
+`src/components/TradingChart/drawings/fibonacci.ts` (internal only) owns the
+retracement defaults used when a Fibonacci object is committed and while the
+Object tree settings panel edits levels.
+
+```ts
+/** Hard cap on configurable levels per retracement object. */
+export const MAX_FIBONACCI_LEVELS = 24
+
+export const DEFAULT_FIBONACCI_RATIOS = [
+  0, 0.236, 0.382, 0.5, 0.618, 0.786, 1,
+] as const
+
+/** Returns independent settings for the common visible retracement levels. */
+export function createDefaultFibonacciLevels(): FibonacciLevelConfig[]
+
+/**
+ * Interpolates from the second anchor at ratio 0 to the first at ratio 1.
+ * Percent and indexed scales are affine transforms of raw price, so they use
+ * the same linear interpolation. Log price uses geometric interpolation.
+ * Returns `null` for non-finite inputs or non-positive log-scale prices.
+ */
+export function calculateFibonacciLevelPrice(
+  firstPrice: number,
+  secondPrice: number,
+  coefficient: number,
+  mode: 'regular' | 'percent' | 'indexed100' | 'log',
+): number | null
+```
+
+### Demo: level price interpolation (internal API)
+
+```tsx
+// Internal module — import inside this repository, not from the package root.
+import {
+  calculateFibonacciLevelPrice,
+  createDefaultFibonacciLevels,
+} from './src/components/TradingChart/drawings/fibonacci.js'
+
+createDefaultFibonacciLevels()
+// [{ coefficient: 0, visible: true, label: '', color: null }, …]
+
+calculateFibonacciLevelPrice(120, 100, 0.5, 'regular') // 110
+calculateFibonacciLevelPrice(120, 100, 0.5, 'log') // ≈ 109.5445
+calculateFibonacciLevelPrice(-1, 100, 0.5, 'log') // null
+```
+
+## Internal line-style defaults
+
+Per-tool **Use this style for future drawings of this type** overrides are
+stored as a partial record keyed by `LineStyleDrawingType` and saved inside the
+layout `content` blob. The chart falls back to the built-in style when a tool
+has no override, and **Reset default** deletes the key without touching
+existing objects.

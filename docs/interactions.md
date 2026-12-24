@@ -37,6 +37,34 @@ source changes, are not saved in layouts and do not send browser or OS
 notifications. Alert creation is unavailable during Bar Replay; replayed bars do
 not trigger existing alerts.
 
+Every crossing is reported through the `onPriceAlert` prop. Its callback
+signature is `(event: PriceAlertEvent) => void` with:
+
+| Field       | Type                         | Description                             |
+| ----------- | ---------------------------- | --------------------------------------- |
+| `alertId`   | `string`                     | Id of the alert that fired.             |
+| `symbol`    | `string`                     | Ticker the alert was set on.            |
+| `price`     | `number`                     | Threshold that was crossed.             |
+| `direction` | `'up' \| 'down' \| 'either'` | Crossing direction of the alert.        |
+| `time`      | `number`                     | UTC milliseconds of the triggering bar. |
+| `bar`       | `Bar`                        | Raw triggering bar.                     |
+
+Minimal demo:
+
+```tsx
+import { TradingChart, type PriceAlertEvent } from '@shiye515/trading-chart'
+
+function QuoteChart() {
+  const handlePriceAlert = (event: PriceAlertEvent): void => {
+    console.info(
+      `${event.symbol} crossed ${event.price} ${event.direction}`,
+      event.bar,
+    )
+  }
+  return <TradingChart onPriceAlert={handlePriceAlert} />
+}
+```
+
 Drag the price axis up to zoom in or down to zoom out. Turn off **auto** to
 freeze the price range while browsing history. Double-click the axis or turn
 **auto** back on to fit visible prices. Switching mode, style, data or interval
@@ -69,6 +97,13 @@ search** to search the connected datafeed.
 With a `datafeed`, **Symbol search** queries its `searchSymbols` method and
 switches the chart to the selected result. Without a feed, the dialog explains
 that symbol search is unavailable; it does not make network requests.
+
+The `searchSymbols` method your datafeed implements has the signature
+`searchSymbols(query: string): Promise<readonly SymbolSearchResult[]>`, where
+`SymbolSearchResult` is `{ symbol: string; description: string; exchange: string; type: string }`.
+Return a matching array (or an empty array when nothing matches) and the dialog
+switches the chart to the selected result after `resolveSymbol(symbol: string):
+Promise<SymbolInfo>` resolves.
 
 **Settings** has Symbol, Status line, Scales and Appearance tabs. It shows the
 resolved symbol metadata, lets you show or hide OHLC, change and volume in the

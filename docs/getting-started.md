@@ -30,7 +30,34 @@ declarations. Your app provides React 18 or 19 and the matching React DOM versio
 
 `TradingChart` renders a candlestick chart with a volume overlay, price and
 time axes, a crosshair, and pan/zoom interactions. Without props it shows a
-built-in synthetic demo series, so no data feed is required:
+built-in synthetic demo series, so no data feed is required.
+
+### `TradingChart` component
+
+```ts
+function TradingChart(props: TradingChartProps): JSX.Element
+```
+
+All props are optional; see [Chart API](./chart-api.md) for the full prop
+reference with types and defaults.
+
+### `Bar` data type
+
+```ts
+interface Bar {
+  time: number // bar open time in milliseconds (UTC)
+  open: number
+  high: number
+  low: number
+  close: number
+  volume: number
+}
+```
+
+`Bar.time` is the bar open time in milliseconds (UTC), and bars must be
+strictly ascending in time.
+
+### Minimal demo
 
 ```tsx
 import { TradingChart, type Bar } from '@shiye515/trading-chart'
@@ -63,5 +90,22 @@ export default function App() {
 }
 ```
 
-The component fills its parent's width and height. `Bar.time` is the bar
-open time in milliseconds (UTC), and bars must be strictly ascending in time.
+### Live data demo
+
+For live data, implement the `Datafeed` interface (see
+[Datafeeds](./datafeeds.md) for the full method reference) and pass it via
+`datafeed`:
+
+```tsx
+import { TradingChart, createSyntheticDatafeed } from '@shiye515/trading-chart'
+
+export default function LiveApp() {
+  return (
+    <div style={{ height: 760 }}>
+      <TradingChart datafeed={createSyntheticDatafeed()} />
+    </div>
+  )
+}
+```
+
+The component fills its parent's width and height.

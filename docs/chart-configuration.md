@@ -41,14 +41,98 @@ return {
 }
 ```
 
-Implement the corresponding optional `getMarks(info, request)` and
-`getTimescaleMarks(info, request)` methods. `request.from` is inclusive,
-`request.to` is exclusive, both are UTC milliseconds, and `request.interval`
-is the selected chart interval. A `ChartMark.time` must match an open time in
-that interval; up to ten marks can share a bar. `TimescaleMark.time` may be any
-time inside the visible range. Each marker includes a short label, CSS color
-and plain-text details; time-scale marks also choose `circle`, `square`,
-`diamond` or `triangle`.
+Implement the corresponding optional `getMarks` and `getTimescaleMarks`
+methods with these exact signatures:
+
+```ts
+getMarks?(
+  info: SymbolInfo,
+  request: MarkRequest,
+): Promise<readonly ChartMark[]>
+
+getTimescaleMarks?(
+  info: SymbolInfo,
+  request: MarkRequest,
+): Promise<readonly TimescaleMark[]>
+```
+
+`MarkRequest` parameters:
+
+| Field      | Type       | Description                                       |
+| ---------- | ---------- | ------------------------------------------------- |
+| `from`     | `number`   | Inclusive start in UTC milliseconds.              |
+| `to`       | `number`   | Exclusive end in UTC milliseconds.                |
+| `interval` | `Interval` | Current chart interval used to align bar markers. |
+
+`ChartMark` (returned by `getMarks`, one marker per bar open):
+
+| Field   | Type                | Description                                                                                                             |
+| ------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `id`    | `string`            | Stable identifier unique within the range.                                                                              |
+| `time`  | `number`            | Bar open timestamp in UTC milliseconds; must match an open time in `request.interval`. Up to ten marks can share a bar. |
+| `label` | `string`            | One or two characters displayed inside the marker.                                                                      |
+| `color` | `string`            | CSS color used for the marker fill.                                                                                     |
+| `text`  | `readonly string[]` | Plain text lines shown in event details.                                                                                |
+
+`TimescaleMark` (returned by `getTimescaleMarks`, anchored anywhere on the
+time axis):
+
+| Field     | Type                                              | Description                                                                    |
+| --------- | ------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `id`      | `string`                                          | Stable identifier unique within the range.                                     |
+| `time`    | `number`                                          | Event timestamp in UTC milliseconds; may be any time inside the visible range. |
+| `label`   | `string`                                          | One or two characters displayed inside the marker.                             |
+| `color`   | `string`                                          | CSS color used for the marker.                                                 |
+| `shape`   | `'circle' \| 'square' \| 'diamond' \| 'triangle'` | Geometric marker style.                                                        |
+| `tooltip` | `readonly string[]`                               | Plain text lines shown in event details.                                       |
+
+The return value of both methods is `Promise<readonly ChartMark[]>` and
+`Promise<readonly TimescaleMark[]>` respectively; resolve with an empty array
+when there are no events in the range.
+
+Minimal demo:
+
+```ts
+import type {
+  ChartMark,
+  SymbolInfo,
+  MarkRequest,
+  TimescaleMark,
+} from '@shiye515/trading-chart'
+
+const datafeed = {
+  // ...onReady, searchSymbols, resolveSymbol, getBars, subscribeBars, unsubscribeBars
+  async getMarks(
+    info: SymbolInfo,
+    request: MarkRequest,
+  ): Promise<readonly ChartMark[]> {
+    return earnings
+      .filter((event) => event.time >= request.from && event.time < request.to)
+      .map((event) => ({
+        id: event.id,
+        time: event.time,
+        label: 'E',
+        color: '#2962ff',
+        text: [event.summary],
+      }))
+  },
+  async getTimescaleMarks(
+    info: SymbolInfo,
+    request: MarkRequest,
+  ): Promise<readonly TimescaleMark[]> {
+    return dividends
+      .filter((event) => event.time >= request.from && event.time < request.to)
+      .map((event) => ({
+        id: event.id,
+        time: event.time,
+        label: 'D',
+        color: '#26a69a',
+        shape: 'circle' as const,
+        tooltip: [`$${event.amount.toFixed(2)} per share`],
+      }))
+  },
+}
+```
 
 The chart requests only the mark types enabled by the flags, updates them when
 the visible range, symbol or interval changes, and ignores stale responses.

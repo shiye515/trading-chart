@@ -231,8 +231,424 @@ Indicators calculate over the current interval's aggregated raw OHLCV bars,
 independent of the selected chart style. Values before the required warm-up
 are blank. Datafeed revisions and history loading recalculate affected values.
 
-Use `defaultIndicators` for initial local studies, or control the active list
-with `indicators` and `onIndicatorsChange`:
+## BUILT-IN INDICATORS
+
+The library exports `BUILTIN_INDICATORS`, a `readonly` tuple of all built-in
+`IndicatorDefinition` objects, from the package root:
+
+```tsx
+import { BUILTIN_INDICATORS } from '@shiye515/trading-chart'
+
+for (const definition of BUILTIN_INDICATORS) {
+  console.log(definition.id, definition.name, definition.pane)
+}
+```
+
+The tuple contains one definition per row of the table above, in this order:
+`sma`, `ema`, `hullMovingAverage`, `kaufmanAdaptiveMovingAverage`, `vwma`,
+`vwap`, `pivotPointsStandard`, `rsi`, `trueStrengthIndex`,
+`chandeMomentumOscillator`, `choppinessIndex`, `ultimateOscillator`, `macd`,
+`ppo`, `trix`, `awesomeOscillator`, `chaikinOscillator`, `chaikinVolatility`,
+`chaikinMoneyFlow`, `bollingerBands`, `bollingerPercentB`,
+`bollingerBandwidth`, `donchianChannels`, `ichimokuCloud`,
+`volumeProfileVisibleRange`, `volume`, `stochastic`, `stochasticRsi`,
+`williamsR`, `aroon`, `atr`, `averageDirectionalIndex`, `vortex`, `supertrend`,
+`keltnerChannels`, `cci`, `roc`, `elderForceIndex`, `mfi`, `obv`,
+`priceVolumeTrend`, `accumulationDistribution`, `parabolicSar` — 43 definitions
+in total. This is the default study list; it is always merged with whatever you
+pass through `indicatorDefinitions` (custom definitions with matching ids
+replace the built-ins).
+
+## Indicator types and API
+
+All types below are exported from the package root. The core indicator types
+live in `src/components/TradingChart/indicators/types.ts`; the template types
+live in `src/components/TradingChart/indicatorTemplates.ts`.
+
+### `IndicatorInput`
+
+One numeric, editable input of an indicator, shown in the indicator settings
+dialog.
+
+```ts
+interface IndicatorInput {
+  id: string
+  name: string
+  default: number
+  min: number
+  max: number
+  step: number
+}
+```
+
+| Field     | Type     | Description                                                                 |
+| --------- | -------- | --------------------------------------------------------------------------- |
+| `id`      | `string` | Input key used in `IndicatorConfig.inputs` and `calculate` inputs.          |
+| `name`    | `string` | Display label in the settings dialog.                                       |
+| `default` | `number` | Initial value; must lie within `[min, max]`.                                |
+| `min`     | `number` | Lower clamp; must be `<= max`.                                              |
+| `max`     | `number` | Upper clamp.                                                                |
+| `step`    | `number` | Value increment; must be `> 0`. Configured values snap onto `min + n·step`. |
+
+### `IndicatorPlot`
+
+One rendered series of an indicator.
+
+```ts
+interface IndicatorPlot {
+  id: string
+  name: string
+  type: 'line' | 'histogram'
+  color: string
+}
+```
+
+| Field   | Type                    | Description                                                     |
+| ------- | ----------------------- | --------------------------------------------------------------- |
+| `id`    | `string`                | Plot key, matched against the keys of `IndicatorPoint.values`.  |
+| `name`  | `string`                | Legend name.                                                    |
+| `type`  | `'line' \| 'histogram'` | Rendering style. Histograms draw from the pane's zero baseline. |
+| `color` | `string`                | Nonempty CSS color string.                                      |
+
+### `IndicatorPoint`
+
+One timestamped output value set, one per input bar.
+
+```ts
+interface IndicatorPoint {
+  time: number
+  values: Record<string, number | null>
+}
+```
+
+| Field    | Type                             | Description                                                     |
+| -------- | -------------------------------- | --------------------------------------------------------------- |
+| `time`   | `number`                         | Bar timestamp in milliseconds; must equal the input bar's time. |
+| `values` | `Record<string, number \| null>` | Plot id → finite number or `null` (blank before warm-up).       |
+
+Every key in `values` that is not a declared plot id is ignored by the renderer;
+every declared plot id must be present in each point (use `null` for blanks).
+
+### `IndicatorCalculationContext`
+
+Optional metadata made available to indicator calculations.
+
+```ts
+interface IndicatorCalculationContext {
+  /** Exchange timezone used for session/day boundaries. */
+  timeZone?: string
+  /** Resolved symbol session schedule, for example `0930-1600:23456`. */
+  session?: string
+  /** Current chart session mode. */
+  sessionMode?: 'regular' | 'extended'
+  /** Duration of the displayed bar bucket in milliseconds. */
+  intervalDurationMs?: number
+}
+```
+
+| Field                | Type                                   | Description                                                                                                    |
+| -------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `timeZone`           | `string \| undefined`                  | IANA timezone used by day/session-aware studies such as VWAP and Pivot Points. Falls back to UTC when omitted. |
+| `session`            | `string \| undefined`                  | Session schedule string, for example `0930-1600:23456`.                                                        |
+| `sessionMode`        | `'regular' \| 'extended' \| undefined` | Current chart session mode.                                                                                    |
+| `intervalDurationMs` | `number \| undefined`                  | Duration of the displayed bar bucket in milliseconds.                                                          |
+
+### `IndicatorDefinition`
+
+The full description of an indicator, built-in or custom.
+
+```ts
+interface IndicatorDefinition {
+  id: string
+  name: string
+  shortName: string
+  pane: 'overlay' | 'separate'
+  inputs: readonly IndicatorInput[]
+  plots: readonly IndicatorPlot[]
+  calculate: (
+    bars: readonly Bar[],
+    inputs: Readonly<Record<string, number>>,
+    context?: IndicatorCalculationContext,
+  ) => readonly IndicatorPoint[]
+}
+```
+
+| Field       | Type                                                    | Description                                                                                                                        |
+| ----------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `id`        | `string`                                                | Unique identifier matching `/^[a-zA-Z][a-zA-Z0-9._-]*$/`. A custom id equal to a built-in id replaces that built-in.               |
+| `name`      | `string`                                                | Full display name in the indicator picker.                                                                                         |
+| `shortName` | `string`                                                | Compact name shown on legend rows.                                                                                                 |
+| `pane`      | `'overlay' \| 'separate'`                               | `'overlay'` draws on the price pane; `'separate'` creates its own pane with a value axis.                                          |
+| `inputs`    | `readonly IndicatorInput[]`                             | Editable numeric inputs.                                                                                                           |
+| `plots`     | `readonly IndicatorPlot[]`                              | Rendered series; at least one plot is required.                                                                                    |
+| `calculate` | `(bars, inputs, context?) => readonly IndicatorPoint[]` | Synchronous, pure function. Must return exactly one `IndicatorPoint` per input bar, with the same `time` as the corresponding bar. |
+
+`calculate` receives the interval's raw aggregated OHLCV `Bar[]` (`Bar` is
+exported from the package root as `{ time, open, high, low, close, volume }`),
+the current input values keyed by `IndicatorInput.id` (every declared input is
+always present and already clamped/stepped to its configured range), and the
+optional calculation context. Treat the function as pure and synchronous: it
+runs on the main thread on every relevant data revision, so avoid expensive
+loops for very large histories. Throwing inside `calculate` invalidates only
+that indicator instance; other studies keep rendering.
+
+### `IndicatorConfig`
+
+One active indicator instance on a chart.
+
+```ts
+interface IndicatorConfig {
+  instanceId: string
+  definitionId: string
+  inputs: Record<string, number>
+}
+```
+
+| Field          | Type                     | Description                                                                                                                                              |
+| -------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `instanceId`   | `string`                 | Unique per chart instance, matching the same id pattern as definition ids. Lets the same study be added multiple times.                                  |
+| `definitionId` | `string`                 | Id of the `IndicatorDefinition` to run.                                                                                                                  |
+| `inputs`       | `Record<string, number>` | Input values keyed by input id. Missing or non-finite values fall back to the definition defaults; all values are clamped and snapped to the input step. |
+
+The chart normalizes `indicators` and `defaultIndicators` props through this
+shape: unknown definitions, malformed configs and duplicate `instanceId`s are
+dropped silently rather than throwing.
+
+### `IndicatorTemplateEntry`, `IndicatorTemplateRecord`, `IndicatorTemplateSummary`
+
+Saved indicator lists ("indicator templates") are stored as these records.
+
+```ts
+interface IndicatorTemplateEntry {
+  definitionId: string
+  inputs: Readonly<Record<string, number>>
+}
+
+interface IndicatorTemplateSummary {
+  id: string
+  name: string
+  updatedAt: number
+  indicatorCount: number
+}
+
+interface IndicatorTemplateRecord {
+  id: string
+  name: string
+  updatedAt: number
+  indicators: readonly IndicatorTemplateEntry[]
+}
+```
+
+| Type                       | Field            | Type                                | Description                                                                                                  |
+| -------------------------- | ---------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `IndicatorTemplateEntry`   | `definitionId`   | `string`                            | Id of the definition to instantiate; resolved against the definitions registered on the chart at apply time. |
+|                            | `inputs`         | `Readonly<Record<string, number>>`  | Saved input values keyed by input id.                                                                        |
+| `IndicatorTemplateSummary` | `id`             | `string`                            | Unique template id.                                                                                          |
+|                            | `name`           | `string`                            | Display name; unique (case-insensitively) across saved templates.                                            |
+|                            | `updatedAt`      | `number`                            | Last-save epoch timestamp in milliseconds.                                                                   |
+|                            | `indicatorCount` | `number`                            | Number of entries; templates must contain at least one.                                                      |
+| `IndicatorTemplateRecord`  | `indicators`     | `readonly IndicatorTemplateEntry[]` | The saved indicator list (nonempty).                                                                         |
+
+Applying a template creates fresh indicator instances — it stores definition
+ids and input values, not `instanceId`s. Templates are stored separately from
+chart layouts.
+
+### `IndicatorTemplateStorage`
+
+Persistence adapter for indicator templates. Provide one through the
+`indicatorTemplateStorage` prop of `TradingChart`; pass `null` to disable the
+template controls entirely.
+
+```ts
+interface IndicatorTemplateStorage {
+  list(): Promise<readonly IndicatorTemplateSummary[]>
+  get(id: string): Promise<IndicatorTemplateRecord | null>
+  save(template: IndicatorTemplateRecord): Promise<void>
+  delete(id: string): Promise<void>
+}
+```
+
+| Method   | Parameters                          | Return type                                    | Description                                                                                                                                                                                                                     |
+| -------- | ----------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list`   | —                                   | `Promise<readonly IndicatorTemplateSummary[]>` | All saved templates, newest metadata included.                                                                                                                                                                                  |
+| `get`    | `id: string`                        | `Promise<IndicatorTemplateRecord \| null>`     | One full template record, or `null` when the id is unknown.                                                                                                                                                                     |
+| `save`   | `template: IndicatorTemplateRecord` | `Promise<void>`                                | Upsert by `id`. The record is validated and cloned before storing; the adapter throws on invalid records, unreadable/writable storage, unsupported schema versions, or a duplicate (case-insensitive) name on another template. |
+| `delete` | `id: string`                        | `Promise<void>`                                | Remove the template with that id; unknown ids are a no-op.                                                                                                                                                                      |
+
+### `createLocalStorageIndicatorTemplateStorage`
+
+```ts
+function createLocalStorageIndicatorTemplateStorage(
+  storage: Storage,
+): IndicatorTemplateStorage
+```
+
+Creates a `Storage`-backed `IndicatorTemplateStorage` adapter. The chart uses
+this adapter with `window.localStorage` by default, so you only need it when
+you want to construct the browser adapter explicitly (for example, for tests
+or a custom `Storage` implementation).
+
+Data is stored under the key
+`@shiye515/trading-chart:indicator-templates:v1` as a JSON envelope with
+`schemaVersion: 1`; records are validated on every read, and corrupt or
+unsupported data raises an error rather than being silently discarded.
+
+```tsx
+import { useEffect, useState } from 'react'
+import {
+  createLocalStorageIndicatorTemplateStorage,
+  TradingChart,
+  type IndicatorTemplateRecord,
+  type IndicatorTemplateSummary,
+} from '@shiye515/trading-chart'
+
+// Explicit adapter over a custom Storage, plus direct reads/writes.
+const storage = createLocalStorageIndicatorTemplateStorage(window.localStorage)
+
+export function TemplateSidePanel() {
+  const [templates, setTemplates] = useState<
+    readonly IndicatorTemplateSummary[]
+  >([])
+
+  useEffect(() => {
+    let cancelled = false
+    storage.list().then((templates) => {
+      if (!cancelled) setTemplates(templates)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function saveCurrentList() {
+    const template: IndicatorTemplateRecord = {
+      id: crypto.randomUUID(),
+      name: 'Momentum set',
+      updatedAt: Date.now(),
+      indicators: [
+        { definitionId: 'sma', inputs: { period: 50 } },
+        { definitionId: 'rsi', inputs: { period: 14 } },
+      ],
+    }
+    await storage.save(template)
+    setTemplates(await storage.list())
+  }
+
+  return (
+    <div>
+      <button onClick={saveCurrentList}>Save current set</button>
+      <ul>
+        {templates.map((template) => (
+          <li key={template.id}>
+            {template.name} ({template.indicatorCount} indicators)
+            <button onClick={() => storage.delete(template.id)}>Delete</button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+```
+
+## Custom indicators
+
+Supply custom definitions via the `indicatorDefinitions` prop of
+`TradingChart`. Consumer definitions replace built-ins with matching ids;
+duplicates within the custom list are ignored — the first occurrence wins.
+Invalid definitions are filtered out and never reach the chart, so a bad
+definition cannot break rendering.
+
+```tsx
+import { useState } from 'react'
+import {
+  BUILTIN_INDICATORS,
+  TradingChart,
+  type Bar,
+  type IndicatorCalculationContext,
+  type IndicatorConfig,
+  type IndicatorDefinition,
+  type IndicatorPoint,
+} from '@shiye515/trading-chart'
+
+const closeRatio: IndicatorDefinition = {
+  id: 'closeRatio',
+  name: 'Close / Open Ratio',
+  shortName: 'C/O',
+  pane: 'separate',
+  inputs: [
+    { id: 'period', name: 'Period', default: 5, min: 1, max: 100, step: 1 },
+  ],
+  plots: [{ id: 'ratio', name: 'Ratio', type: 'line', color: '#4a90e2' }],
+  calculate: (
+    bars: readonly Bar[],
+    inputs: Readonly<Record<string, number>>,
+    _context?: IndicatorCalculationContext,
+  ): readonly IndicatorPoint[] => {
+    return bars.map((bar, index) => {
+      const window = bars.slice(
+        Math.max(0, index - inputs.period + 1),
+        index + 1,
+      )
+      const opens = window.reduce((sum, item) => sum + item.open, 0)
+      const closes = window.reduce((sum, item) => sum + item.close, 0)
+      const ratio = opens === 0 ? null : closes / opens
+      return { time: bar.time, values: { ratio } }
+    })
+  },
+}
+
+export function ChartWithCustomIndicator() {
+  const [indicators, setIndicators] = useState<readonly IndicatorConfig[]>([
+    {
+      instanceId: 'closeRatio-main',
+      definitionId: 'closeRatio',
+      inputs: { period: 10 },
+    },
+  ])
+  return (
+    <div style={{ height: 760 }}>
+      <TradingChart
+        indicatorDefinitions={[closeRatio]}
+        defaultIndicators={indicators}
+        onIndicatorsChange={setIndicators}
+        indicators={indicators}
+      />
+    </div>
+  )
+}
+```
+
+The same mechanism can override a built-in by reusing its id. The new
+definition's inputs and plots fully replace the built-in's:
+
+```tsx
+import {
+  BUILTIN_INDICATORS,
+  TradingChart,
+  type IndicatorDefinition,
+} from '@shiye515/trading-chart'
+
+const widerRsi: IndicatorDefinition = {
+  ...BUILTIN_INDICATORS.find(({ id }) => id === 'rsi')!,
+  id: 'rsi',
+  inputs: [
+    { id: 'period', name: 'Length', default: 21, min: 2, max: 200, step: 1 },
+  ],
+}
+
+export function Chart() {
+  return (
+    <div style={{ height: 760 }}>
+      <TradingChart indicatorDefinitions={[widerRsi]} />
+    </div>
+  )
+}
+```
+
+## Controlling indicators from React
+
+Use `defaultIndicators` for initial (uncontrolled) studies, or control the
+active list with `indicators` and `onIndicatorsChange`:
 
 ```tsx
 import { useState } from 'react'
@@ -254,20 +670,71 @@ export function Chart() {
 }
 ```
 
-An `IndicatorDefinition` provides a unique id, display names, `overlay` or
-`separate` placement, numeric inputs, plots and a synchronous pure `calculate`
-function. It returns one timestamped `IndicatorPoint` per input bar; each
-point maps plot ids to finite values or `null`. Supply custom definitions via
-`indicatorDefinitions`. Invalid definitions and thrown calculations are
-isolated and do not stop other studies. Calculations run on the main thread;
-avoid expensive custom loops for very large histories.
+Each active instance needs a unique `instanceId` and a `definitionId` that
+resolves against the merged definition list (`BUILTIN_INDICATORS` plus
+`indicatorDefinitions`). Input values outside an input's `min`/`max` range are
+clamped, and values are snapped onto `min + n × step` (rounded to the
+precision of `min`/`step`), so the values the chart reports back through
+`onIndicatorsChange` are always normalized. When only `defaultIndicators` is
+given, the chart manages the instance list internally and still reports every
+change through `onIndicatorsChange`.
+
+## Indicator templates
 
 Select **Indicator templates** to save the current nonempty indicator list,
 apply a saved list, rename a template or delete it. Templates store definition
 ids and input values, so applying one creates fresh indicator instances and
 uses definitions registered by the current chart. Templates are stored
-separately from chart layouts. By default the chart uses browser `localStorage`;
-pass `null` to disable template controls or provide an `IndicatorTemplateStorage`
-adapter for application-managed persistence. Use
-`createLocalStorageIndicatorTemplateStorage(window.localStorage)` when you want
-to construct the browser adapter explicitly.
+separately from chart layouts.
+
+By default the chart resolves a storage adapter through the
+`indicatorTemplateStorage` prop (`IndicatorTemplateStorage | null | undefined`):
+
+- `undefined` (omitted) — use browser `localStorage` through
+  `createLocalStorageIndicatorTemplateStorage`; on servers, or when
+  `localStorage` is unavailable, template controls are disabled.
+- `null` — disable template controls entirely.
+- an adapter — all template persistence goes through your implementation,
+  enabling application-managed backends such as an HTTP API.
+
+```tsx
+import {
+  TradingChart,
+  type IndicatorTemplateStorage,
+} from '@shiye515/trading-chart'
+
+// Application-managed persistence, for example backed by an HTTP API.
+const remoteStorage: IndicatorTemplateStorage = {
+  async list() {
+    return fetch('/api/indicator-templates').then((response) => response.json())
+  },
+  async get(id) {
+    return fetch(`/api/indicator-templates/${id}`).then((response) =>
+      response.json(),
+    )
+  },
+  async save(template) {
+    await fetch(`/api/indicator-templates/${template.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(template),
+    })
+  },
+  async delete(id) {
+    await fetch(`/api/indicator-templates/${id}`, { method: 'DELETE' })
+  },
+}
+
+export function Chart() {
+  return (
+    <div style={{ height: 760 }}>
+      <TradingChart indicatorTemplateStorage={remoteStorage} />
+    </div>
+  )
+}
+```
+
+Because `save` is validated before persisting, implement it atomically from
+the caller's perspective: if it rejects, the previous stored state must remain
+intact. Template names are unique case-insensitively, and a save that collides
+with another template's name fails.
