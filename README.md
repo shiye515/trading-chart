@@ -4,6 +4,11 @@ React component library for trading charts.
 
 ## Documentation
 
+### Live demos
+
+- [Desktop demo](https://shiye515.github.io/trading-chart/)
+- [Mobile debug page](https://shiye515.github.io/trading-chart/mobile.html)
+
 ### Start here
 
 - [Getting started](docs/getting-started.md) — requirements, installation and first chart.
