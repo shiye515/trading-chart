@@ -58,7 +58,8 @@
     "prepare": "husky",
     "changeset": "changeset",
     "version": "changeset version",
-    "release": "changeset publish"
+    "release": "changeset publish",
+    "ci:publish": "pnpm run build && pnpm exec changeset publish"
   },
   "lint-staged": {
     "*.{ts,tsx,cts,mts}": [
