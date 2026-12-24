@@ -25,7 +25,7 @@ export interface ChartGridWorkspaceState {
   panels: readonly string[]
 }
 
-const STORAGE_KEY = '@shiye515/trading-chart:grid-workspaces:v1'
+const STORAGE_KEY = 'trading-chart-pro:grid-workspaces:v1'
 const STORAGE_VERSION = 1
 const GRID_LAYOUTS = new Set<TradingChartGridLayout>([
   'single',

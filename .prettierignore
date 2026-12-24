@@ -7,3 +7,4 @@ openspec/
 .zcode/
 .agents/
 .husky/_/
+.pnpm-store/

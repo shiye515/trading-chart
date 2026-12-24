@@ -6,7 +6,7 @@ const run = promisify(execFile)
 
 /**
  * Runs a snippet in a real Node process with the repository root as cwd, so
- * `@shiye515/trading-chart` resolves through the package's own `exports` map
+ * `trading-chart-pro` resolves through the package's own `exports` map
  * instead of Vite's resolver.
  */
 const probe = (script: string) =>
@@ -17,7 +17,7 @@ const probe = (script: string) =>
 const esmScript = `
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import * as pkg from '@shiye515/trading-chart'
+import * as pkg from 'trading-chart-pro'
 const markup = renderToString(pkg.Hello({ name: 'ESM' }))
 const chart = renderToString(createElement(pkg.TradingChart))
 const grid = renderToString(createElement(pkg.TradingChartGrid, null,
@@ -33,7 +33,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const React = require('react')
 const { renderToString } = require('react-dom/server')
-const pkg = require('@shiye515/trading-chart')
+const pkg = require('trading-chart-pro')
 const markup = renderToString(pkg.Hello({ name: 'CJS' }))
 const chart = renderToString(React.createElement(pkg.TradingChart))
 const grid = renderToString(React.createElement(pkg.TradingChartGrid, null,

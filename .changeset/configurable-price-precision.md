@@ -1,5 +1,5 @@
 ---
-'@shiye515/trading-chart': minor
+'trading-chart-pro': minor
 ---
 
 Allow applications to control displayed price decimal precision.

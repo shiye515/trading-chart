@@ -1,4 +1,4 @@
-# @shiye515/trading-chart
+# trading-chart-pro
 
 React component library for trading charts.
 
@@ -32,7 +32,7 @@ React component library for trading charts.
 ## Minimal usage
 
 ```tsx
-import { TradingChart } from '@shiye515/trading-chart'
+import { TradingChart } from 'trading-chart-pro'
 
 export function App() {
   return (

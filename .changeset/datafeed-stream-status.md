@@ -1,5 +1,5 @@
 ---
-'@shiye515/trading-chart': minor
+'trading-chart-pro': minor
 ---
 
 Add optional live Datafeed stream status reporting.

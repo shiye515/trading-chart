@@ -1,5 +1,5 @@
 ---
-'@shiye515/trading-chart': minor
+'trading-chart-pro': minor
 ---
 
 Add a public visible time range prop and change callback.

@@ -1,5 +1,5 @@
 ---
-'@shiye515/trading-chart': minor
+'trading-chart-pro': minor
 ---
 
 Add chart toolbars, a legend, light and dark themes, interval selection, range tabs and fullscreen support. `TradingChart` accepts `theme`, `symbol`, `symbolDescription`, `exchange`, `defaultInterval`, `interval` and `onIntervalChange`. The package also exports the `Interval` type.

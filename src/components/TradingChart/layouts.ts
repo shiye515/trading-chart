@@ -26,7 +26,7 @@ export interface LayoutStorage {
   delete(id: string): Promise<void>
 }
 
-const STORAGE_KEY = '@shiye515/trading-chart:layouts:v1'
+const STORAGE_KEY = 'trading-chart-pro:layouts:v1'
 const STORAGE_VERSION = 1
 
 /** Creates a stable id for a newly saved layout. Call this in the browser. */

@@ -71,7 +71,7 @@ Preset requirements and geometry:
 ## Basic usage
 
 ```tsx
-import { TradingChart, TradingChartGrid } from '@shiye515/trading-chart'
+import { TradingChart, TradingChartGrid } from 'trading-chart-pro'
 
 export default function MultiChart() {
   return (
@@ -94,7 +94,7 @@ import {
   TradingChart,
   TradingChartGrid,
   type TradingChartGridLayout,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 export default function ControlledGrid() {
   const [layout, setLayout] = useState<TradingChartGridLayout>('twoColumns')
@@ -164,7 +164,7 @@ non-empty array of opaque strings, one serialized panel state per
 | Function                                      | Signature                                                                                                                                                                    | Notes                                                                                                                                                 |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `createChartGridWorkspaceId`                  | `function createChartGridWorkspaceId(): string`                                                                                                                              | Prefers `crypto.randomUUID()`; falls back to `grid-<timestamp36>-<random36>` when Web Crypto is restricted                                            |
-| `createLocalStorageChartGridWorkspaceStorage` | `function createLocalStorageChartGridWorkspaceStorage(storage: Storage): ChartGridWorkspaceStorage`                                                                          | Built-in adapter with the namespaced key `@shiye515/trading-chart:grid-workspaces:v1`; validates records and rejects duplicates                       |
+| `createLocalStorageChartGridWorkspaceStorage` | `function createLocalStorageChartGridWorkspaceStorage(storage: Storage): ChartGridWorkspaceStorage`                                                                          | Built-in adapter with the namespaced key `trading-chart-pro:grid-workspaces:v1`; validates records and rejects duplicates                             |
 | `resolveChartGridWorkspaceStorage`            | `function resolveChartGridWorkspaceStorage(configured: ChartGridWorkspaceStorage \| null \| undefined, browserStorage?: Storage \| null): ChartGridWorkspaceStorage \| null` | Returns the explicit adapter, the default `localStorage` adapter, or `null` (disabled / server rendering). `TradingChartGrid` calls this after mount. |
 | `parseChartGridWorkspaceState`                | `function parseChartGridWorkspaceState(content: string): ChartGridWorkspaceState`                                                                                            | Validates and decodes `ChartGridWorkspaceRecord.content`; internal                                                                                    |
 | `ChartGridWorkspaceStorageError`              | `class ChartGridWorkspaceStorageError extends Error`                                                                                                                         | Thrown for invalid records or unreadable storage; internal                                                                                            |
@@ -175,7 +175,7 @@ To use a custom `Storage` implementation:
 import {
   createLocalStorageChartGridWorkspaceStorage,
   TradingChartGrid,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const gridLayoutStorage = createLocalStorageChartGridWorkspaceStorage(
   window.localStorage,
@@ -193,7 +193,7 @@ import {
   TradingChartGrid,
   type ChartGridWorkspaceRecord,
   type ChartGridWorkspaceStorage,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const records = new Map<string, ChartGridWorkspaceRecord>()
 const gridLayoutStorage: ChartGridWorkspaceStorage = {
@@ -271,7 +271,7 @@ crosshair sync cleared.
 Enabling all five options together:
 
 ```tsx
-import { TradingChart, TradingChartGrid } from '@shiye515/trading-chart'
+import { TradingChart, TradingChartGrid } from 'trading-chart-pro'
 
 export default function SyncedGrid() {
   return (
@@ -390,5 +390,5 @@ callbacks `(index, payload) => void`, the five sync booleans, and
 In a CommonJS project:
 
 ```js
-const { TradingChart } = require('@shiye515/trading-chart')
+const { TradingChart } = require('trading-chart-pro')
 ```

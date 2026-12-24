@@ -31,7 +31,7 @@ import type {
   TradingChartGridLayout,
   TradingChartGridProps,
   TradingChartProps,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const summary: ChartLayoutSummary = {
   id: 'layout-1',

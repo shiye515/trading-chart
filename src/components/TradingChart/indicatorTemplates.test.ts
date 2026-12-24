@@ -65,10 +65,10 @@ describe('indicator template storage', () => {
   it('reports corrupt versioned data and invalid entries', async () => {
     const storage = memoryStorage()
     const adapter = createLocalStorageIndicatorTemplateStorage(storage)
-    storage.setItem('@shiye515/trading-chart:indicator-templates:v1', '{bad')
+    storage.setItem('trading-chart-pro:indicator-templates:v1', '{bad')
     await expect(adapter.list()).rejects.toThrow('not valid JSON')
     storage.setItem(
-      '@shiye515/trading-chart:indicator-templates:v1',
+      'trading-chart-pro:indicator-templates:v1',
       JSON.stringify({ schemaVersion: 99, templates: [] }),
     )
     await expect(adapter.list()).rejects.toThrow('unsupported version')

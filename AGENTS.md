@@ -4,7 +4,7 @@ Working agreements for coding agents and humans in this repository.
 
 ## Project
 
-`@shiye515/trading-chart` — an open-source React component library for
+`trading-chart-pro` — an open-source React component library for
 trading charts. Single package at the repository root: source in `src/`,
 published build output in `dist/`. Development is planned with OpenSpec;
 active changes live in `openspec/changes/`.

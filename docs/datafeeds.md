@@ -7,7 +7,7 @@ feed runs offline, serves a rolling 30-day history and updates each second. It
 provides deterministic DEMO, ACME and ALT symbols for testing comparisons.
 
 ```tsx
-import { TradingChart, createSyntheticDatafeed } from '@shiye515/trading-chart'
+import { TradingChart, createSyntheticDatafeed } from 'trading-chart-pro'
 
 const feed = createSyntheticDatafeed()
 
@@ -85,7 +85,7 @@ re-resolve the symbol or replace its stream.
 ## API reference
 
 All types below are exported from the package root
-(`@shiye515/trading-chart`) as type-only exports.
+(`trading-chart-pro`) as type-only exports.
 
 ### Core data types
 
@@ -336,7 +336,7 @@ import {
   type HistoryResult,
   type SymbolInfo,
   type SymbolSearchResult,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const SYMBOLS: readonly SymbolSearchResult[] = [
   { symbol: 'FOO', description: 'Foo Inc.', exchange: 'DEMO', type: 'stock' },
@@ -465,7 +465,7 @@ import {
   type HistoryResult,
   type SymbolInfo,
   type SymbolSearchResult,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 function makeFeed(): Datafeed {
   const subscribers = new Map<
@@ -561,7 +561,7 @@ import {
   type SymbolInfo,
   type SymbolSearchResult,
   type TimescaleMark,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const feed: Datafeed = {
   async onReady(): Promise<DatafeedConfiguration> {

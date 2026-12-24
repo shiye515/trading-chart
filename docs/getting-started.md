@@ -20,7 +20,7 @@ pnpm install
 ## Install
 
 ```sh
-npm install @shiye515/trading-chart
+npm install trading-chart-pro
 ```
 
 ## Usage
@@ -60,7 +60,7 @@ strictly ascending in time.
 ### Minimal demo
 
 ```tsx
-import { TradingChart, type Bar } from '@shiye515/trading-chart'
+import { TradingChart, type Bar } from 'trading-chart-pro'
 
 const bars: Bar[] = [
   {
@@ -97,7 +97,7 @@ For live data, implement the `Datafeed` interface (see
 `datafeed`:
 
 ```tsx
-import { TradingChart, createSyntheticDatafeed } from '@shiye515/trading-chart'
+import { TradingChart, createSyntheticDatafeed } from 'trading-chart-pro'
 
 export default function LiveApp() {
   return (

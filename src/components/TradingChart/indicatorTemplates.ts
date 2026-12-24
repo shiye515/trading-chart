@@ -31,7 +31,7 @@ export class IndicatorTemplateStorageError extends Error {
   }
 }
 
-const STORAGE_KEY = '@shiye515/trading-chart:indicator-templates:v1'
+const STORAGE_KEY = 'trading-chart-pro:indicator-templates:v1'
 const STORAGE_VERSION = 1
 
 interface StoredTemplates {

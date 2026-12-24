@@ -6,7 +6,7 @@ import {
   resolveLayoutStorage,
 } from './layouts.js'
 
-const STORAGE_KEY = '@shiye515/trading-chart:layouts:v1'
+const STORAGE_KEY = 'trading-chart-pro:layouts:v1'
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>()

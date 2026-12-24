@@ -237,7 +237,7 @@ The library exports `BUILTIN_INDICATORS`, a `readonly` tuple of all built-in
 `IndicatorDefinition` objects, from the package root:
 
 ```tsx
-import { BUILTIN_INDICATORS } from '@shiye515/trading-chart'
+import { BUILTIN_INDICATORS } from 'trading-chart-pro'
 
 for (const definition of BUILTIN_INDICATORS) {
   console.log(definition.id, definition.name, definition.pane)
@@ -489,7 +489,7 @@ you want to construct the browser adapter explicitly (for example, for tests
 or a custom `Storage` implementation).
 
 Data is stored under the key
-`@shiye515/trading-chart:indicator-templates:v1` as a JSON envelope with
+`trading-chart-pro:indicator-templates:v1` as a JSON envelope with
 `schemaVersion: 1`; records are validated on every read, and corrupt or
 unsupported data raises an error rather than being silently discarded.
 
@@ -500,7 +500,7 @@ import {
   TradingChart,
   type IndicatorTemplateRecord,
   type IndicatorTemplateSummary,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 // Explicit adapter over a custom Storage, plus direct reads/writes.
 const storage = createLocalStorageIndicatorTemplateStorage(window.localStorage)
@@ -568,7 +568,7 @@ import {
   type IndicatorConfig,
   type IndicatorDefinition,
   type IndicatorPoint,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const closeRatio: IndicatorDefinition = {
   id: 'closeRatio',
@@ -626,7 +626,7 @@ import {
   BUILTIN_INDICATORS,
   TradingChart,
   type IndicatorDefinition,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const widerRsi: IndicatorDefinition = {
   ...BUILTIN_INDICATORS.find(({ id }) => id === 'rsi')!,
@@ -652,7 +652,7 @@ active list with `indicators` and `onIndicatorsChange`:
 
 ```tsx
 import { useState } from 'react'
-import { TradingChart, type IndicatorConfig } from '@shiye515/trading-chart'
+import { TradingChart, type IndicatorConfig } from 'trading-chart-pro'
 
 export function Chart() {
   const [indicators, setIndicators] = useState<readonly IndicatorConfig[]>([
@@ -698,10 +698,7 @@ By default the chart resolves a storage adapter through the
   enabling application-managed backends such as an HTTP API.
 
 ```tsx
-import {
-  TradingChart,
-  type IndicatorTemplateStorage,
-} from '@shiye515/trading-chart'
+import { TradingChart, type IndicatorTemplateStorage } from 'trading-chart-pro'
 
 // Application-managed persistence, for example backed by an HTTP API.
 const remoteStorage: IndicatorTemplateStorage = {

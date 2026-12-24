@@ -7,7 +7,7 @@ import {
 } from './chartGridLayouts.js'
 import type { ChartGridWorkspaceRecord } from './chartGridLayouts.js'
 
-const STORAGE_KEY = '@shiye515/trading-chart:grid-workspaces:v1'
+const STORAGE_KEY = 'trading-chart-pro:grid-workspaces:v1'
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>()

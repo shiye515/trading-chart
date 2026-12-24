@@ -1,5 +1,5 @@
 ---
-'@shiye515/trading-chart': patch
+'trading-chart-pro': patch
 ---
 
 Clarify clear-all drawings feedback and cancel pending previews consistently.

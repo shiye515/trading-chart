@@ -110,7 +110,7 @@ Minimal demo for style control:
 
 ```tsx
 import { useState } from 'react'
-import { TradingChart, type ChartStyle } from '@shiye515/trading-chart'
+import { TradingChart, type ChartStyle } from 'trading-chart-pro'
 
 function StyleChart() {
   const [style, setStyle] = useState<ChartStyle>('candles')
@@ -142,7 +142,7 @@ Minimal demo for controlled intervals:
 
 ```tsx
 import { useState } from 'react'
-import { TradingChart, type Interval } from '@shiye515/trading-chart'
+import { TradingChart, type Interval } from 'trading-chart-pro'
 
 function IntervalChart() {
   const [interval, setInterval] = useState<Interval>('1h')
@@ -163,7 +163,7 @@ Minimal demo:
 
 ```tsx
 import { useState } from 'react'
-import { TradingChart, type TimeRange } from '@shiye515/trading-chart'
+import { TradingChart, type TimeRange } from 'trading-chart-pro'
 
 function ControlledViewport() {
   const [range, setRange] = useState<TimeRange | undefined>(undefined)
@@ -197,7 +197,7 @@ A simple state binding looks like this:
 
 ```tsx
 import { useState } from 'react'
-import { TradingChart, type CrosshairMoveEvent } from '@shiye515/trading-chart'
+import { TradingChart, type CrosshairMoveEvent } from 'trading-chart-pro'
 
 function QuoteChart() {
   const [crosshair, setCrosshair] = useState<CrosshairMoveEvent | null>(null)
@@ -215,7 +215,7 @@ click reports `price: null`.
 
 ```tsx
 import { useState } from 'react'
-import { TradingChart, type BarClickEvent } from '@shiye515/trading-chart'
+import { TradingChart, type BarClickEvent } from 'trading-chart-pro'
 
 function BarInspector() {
   const [selected, setSelected] = useState<BarClickEvent | null>(null)
@@ -242,7 +242,7 @@ interface PriceAlertEvent {
 ```
 
 ```tsx
-import { TradingChart, type PriceAlertEvent } from '@shiye515/trading-chart'
+import { TradingChart, type PriceAlertEvent } from 'trading-chart-pro'
 
 function QuoteChart() {
   const handlePriceAlert = (event: PriceAlertEvent) => {

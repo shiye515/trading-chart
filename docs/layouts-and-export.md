@@ -107,7 +107,7 @@ import {
   TradingChart,
   type ChartLayoutRecord,
   type LayoutStorage,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const records = new Map<string, ChartLayoutRecord>()
 const layoutStorage: LayoutStorage = {
@@ -150,7 +150,7 @@ dialog and do not clear the current chart.
 
 The serialization, parsing and storage helper functions used by the save and
 load controls live in the component internals and are **not** part of the
-public export map of `@shiye515/trading-chart`. They are listed here for
+public export map of `trading-chart-pro`. They are listed here for
 completeness so custom tooling that reproduces the format matches the chart:
 
 | Function                          | Signature                                                                                                                                | Notes                                                                                                                       |
@@ -158,7 +158,7 @@ completeness so custom tooling that reproduces the format matches the chart:
 | `createLayoutId`                  | `function createLayoutId(): string`                                                                                                      | Prefers `crypto.randomUUID()`; falls back to `layout-<timestamp36>-<random36>` when Web Crypto is restricted. Browser-only. |
 | `serializeLayoutState`            | `function serializeLayoutState(state: LayoutStateInput): string`                                                                         | Validates and serializes chart-owned state to the versioned JSON string stored in `ChartLayoutRecord.content`               |
 | `parseLayoutState`                | `function parseLayoutState(content: string): LayoutState`                                                                                | Decodes and validates the opaque content before it is applied to the chart                                                  |
-| `createLocalStorageLayoutStorage` | `function createLocalStorageLayoutStorage(storage: Storage): LayoutStorage`                                                              | Built-in adapter with the namespaced key `@shiye515/trading-chart:layouts:v1`                                               |
+| `createLocalStorageLayoutStorage` | `function createLocalStorageLayoutStorage(storage: Storage): LayoutStorage`                                                              | Built-in adapter with the namespaced key `trading-chart-pro:layouts:v1`                                                     |
 | `resolveLayoutStorage`            | `function resolveLayoutStorage(configured: LayoutStorage \| null \| undefined, browserStorage?: Storage \| null): LayoutStorage \| null` | Returns the explicit adapter, the default `localStorage` adapter, or `null` (disabled / server rendering)                   |
 | `LayoutStateError`                | `class LayoutStateError extends Error`                                                                                                   | Thrown for invalid chart settings during serialize or parse                                                                 |
 | `LayoutStorageError`              | `class LayoutStorageError extends Error`                                                                                                 | Thrown when saved layout records cannot be read, written, parsed or validated                                               |

@@ -1,5 +1,5 @@
 ---
-'@shiye515/trading-chart': minor
+'trading-chart-pro': minor
 ---
 
 Add a three-anchor Trend-Based Fibonacci Extension drawing tool.

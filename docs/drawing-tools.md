@@ -284,7 +284,7 @@ export interface LayoutStorage {
 ```
 
 `ChartLayoutRecord`, `ChartLayoutSummary` and `LayoutStorage` are re-exported
-from the package root (`@shiye515/trading-chart`); see `src/index.ts`. The saved
+from the package root (`trading-chart-pro`); see `src/index.ts`. The saved
 `content` string is versioned and opaque. Internally it carries the drawing
 objects, `magnetMode`, `stayInDrawingMode`, `lockAll`, `hideAll` and the
 per-tool line-style defaults, so adapters must persist it verbatim.
@@ -296,12 +296,12 @@ toolbar UI.
 ### Demo: a chart whose layouts (including drawings) persist in memory
 
 ```tsx
-import { TradingChart } from '@shiye515/trading-chart'
+import { TradingChart } from 'trading-chart-pro'
 import type {
   ChartLayoutRecord,
   ChartLayoutSummary,
   LayoutStorage,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const memory = new Map<string, ChartLayoutRecord>()
 
@@ -333,7 +333,7 @@ export function PersistedChart(): React.ReactElement {
 ### Demo: disable layout persistence entirely
 
 ```tsx
-import { TradingChart } from '@shiye515/trading-chart'
+import { TradingChart } from 'trading-chart-pro'
 
 export function SessionOnlyChart(): React.ReactElement {
   // `null` disables the default localStorage adapter; drawings last for the

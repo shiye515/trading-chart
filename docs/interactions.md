@@ -52,7 +52,7 @@ signature is `(event: PriceAlertEvent) => void` with:
 Minimal demo:
 
 ```tsx
-import { TradingChart, type PriceAlertEvent } from '@shiye515/trading-chart'
+import { TradingChart, type PriceAlertEvent } from 'trading-chart-pro'
 
 function QuoteChart() {
   const handlePriceAlert = (event: PriceAlertEvent): void => {

@@ -13,7 +13,7 @@ import type {
   DatafeedConfiguration,
   MarkRequest,
   TimescaleMark,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const request: MarkRequest = { from: 0, to: 60_000, interval: '1m' }
 const configuration: DatafeedConfiguration = {

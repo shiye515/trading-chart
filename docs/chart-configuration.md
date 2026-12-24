@@ -98,7 +98,7 @@ import type {
   SymbolInfo,
   MarkRequest,
   TimescaleMark,
-} from '@shiye515/trading-chart'
+} from 'trading-chart-pro'
 
 const datafeed = {
   // ...onReady, searchSymbols, resolveSymbol, getBars, subscribeBars, unsubscribeBars
@@ -149,7 +149,7 @@ keeps the time window and active range.
 
 ```tsx
 import { useState } from 'react'
-import { TradingChart, type ChartStyle } from '@shiye515/trading-chart'
+import { TradingChart, type ChartStyle } from 'trading-chart-pro'
 
 export function Chart() {
   const [style, setStyle] = useState<ChartStyle>('area')
