@@ -2337,15 +2337,20 @@ describe('TradingChart series styles', () => {
       screen.getByRole('button', { name: 'Chart style: Point & Figure' }),
     ).toBeInTheDocument()
     expect(study.textContent).toBe(sourceStudy)
-    await nextFrame(main)
-
-    const oMark = contexts
-      .get(main)
-      ?.calls.find(
-        (call) =>
-          call.op === 'arc' && call.style.strokeStyle === lightTheme.downColor,
-      )
-    expect(oMark).toBeDefined()
+    let oMark: FakeDrawCall | undefined
+    await waitFor(
+      () => {
+        oMark = contexts
+          .get(main)
+          ?.calls.find(
+            (call) =>
+              call.op === 'arc' &&
+              call.style.strokeStyle === lightTheme.downColor,
+          )
+        expect(oMark).toBeDefined()
+      },
+      { timeout: 3000 },
+    )
     overlay.dispatchEvent(
       new MouseEvent('pointermove', {
         bubbles: true,
@@ -2400,9 +2405,15 @@ describe('TradingChart series styles', () => {
       screen.getByRole('button', { name: 'Chart style: Range' }),
     ).toBeInTheDocument()
     expect(study.textContent).toBe(sourceStudy)
-    await nextFrame(main)
-
-    const sourceX = candleWicks(contexts.get(main))[0]!
+    let sourceX = 0
+    await waitFor(
+      () => {
+        const wicks = candleWicks(contexts.get(main))
+        expect(wicks.length).toBeGreaterThan(0)
+        sourceX = wicks[0]!
+      },
+      { timeout: 3000 },
+    )
     overlay.dispatchEvent(
       new MouseEvent('pointermove', {
         bubbles: true,
