@@ -32,7 +32,7 @@ jobs:
       - name: Build Playground for GitHub Pages
         run: pnpm exec vite build --config vite.playground.config.ts --base /trading-chart/
 
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: playground/dist
 
