@@ -1,5 +1,0 @@
----
-'trading-chart-pro': minor
----
-
-Show disconnected comparison streams and allow retrying them independently.

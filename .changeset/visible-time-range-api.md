@@ -1,5 +1,0 @@
----
-'trading-chart-pro': minor
----
-
-Add a public visible time range prop and change callback.
