@@ -5035,6 +5035,7 @@ export function TradingChart({
   )
 
   const classes = ['tc-chart', `tc-chart--${chartTheme.id}`]
+  if (!topToolbarVisible) classes.push('tc-chart--top-hidden')
   if (className) classes.push(...className.trim().split(/\s+/).filter(Boolean))
 
   return (

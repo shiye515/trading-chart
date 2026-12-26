@@ -15272,6 +15272,7 @@ describe('TradingChart chrome', () => {
     const classes = (element: Element): string[] =>
       Array.from(element.children, (child) => child.className)
     const root = container.firstElementChild as HTMLElement
+    expect(root).not.toHaveClass('tc-chart--top-hidden')
     expect(classes(root)).toEqual([
       'tc-chart__top tc-toolbar',
       'tc-chart__body',
@@ -15362,6 +15363,7 @@ describe('TradingChart chrome', () => {
       />,
     )
     const root = container.firstElementChild as HTMLElement
+    expect(root).toHaveClass('tc-chart--top-hidden')
     expect(root.querySelector('.tc-chart__top')).toBeNull()
     expect(root.querySelector('.tc-chart__left')).toBeNull()
     expect(root.querySelector('.tc-chart__bottom')).toBeNull()

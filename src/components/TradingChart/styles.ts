@@ -23,6 +23,12 @@ export const STYLES = `
   -webkit-user-select: none;
   user-select: none;
 }
+.tc-chart--top-hidden {
+  grid-template-rows: minmax(0, 1fr);
+}
+.tc-chart--top-hidden .tc-chart__body {
+  margin-top: 0;
+}
 .tc-chart:fullscreen {
   width: 100%;
   height: 100%;
