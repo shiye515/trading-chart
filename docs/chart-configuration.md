@@ -1,5 +1,7 @@
 # Chart configuration
 
+[Open the chart configuration live demo](https://shiye515.github.io/trading-chart/feature.html?feature=chart-configuration).
+
 ## Timezones and trading sessions
 
 Feed charts initially use the resolved symbol's `timezone`; static and offline

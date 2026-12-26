@@ -255,6 +255,9 @@ function Playground() {
   return (
     <>
       <div className="playground-controls">
+        <a href="../" aria-label="Back to demo navigation">
+          Demos
+        </a>
         <label className="demo-data-mode">
           Demo data
           <select

@@ -1,5 +1,7 @@
 # Datafeeds and symbols
 
+[Open the datafeeds live demo](https://shiye515.github.io/trading-chart/feature.html?feature=datafeeds).
+
 ## Minute datafeeds
 
 Keep the datafeed instance stable across renders. The optional synthetic

@@ -1,5 +1,7 @@
 # Chart API
 
+[Open the Chart API live demo](https://shiye515.github.io/trading-chart/feature.html?feature=chart-api).
+
 ## `<TradingChart />` props
 
 All props are optional. The chart injects its styles on mount. Each instance

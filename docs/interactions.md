@@ -1,5 +1,7 @@
 # Chart interactions
 
+[Open the chart interactions live demo](https://shiye515.github.io/trading-chart/feature.html?feature=interactions).
+
 ## Zoom in
 
 Select **Zoom in** in the left toolbar and drag a rectangle over the price plot

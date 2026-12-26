@@ -1,5 +1,7 @@
 # Indicators
 
+[Open the indicators live demo](https://shiye515.github.io/trading-chart/feature.html?feature=indicators).
+
 The Indicators toolbar opens the built-in studies and any custom definitions
 registered for the chart. Studies can be added more than once, edited or
 removed from their legend row. Moving Average (SMA), Exponential Moving

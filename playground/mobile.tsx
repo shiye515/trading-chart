@@ -10,7 +10,7 @@ function MobilePlayground() {
     <main className="mobile-playground">
       <header className="mobile-playground__header">
         <strong>Mobile chart playground</strong>
-        <a href="./">Desktop playground</a>
+        <a href="./">Demo navigation</a>
       </header>
       <p className="mobile-playground__intro">
         Test chart gestures in the chart, then scroll the page below it.

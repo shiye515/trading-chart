@@ -16,6 +16,9 @@ export default defineConfig({
     rollupOptions: {
       input: {
         desktop: resolve(playgroundRoot, 'index.html'),
+        feature: resolve(playgroundRoot, 'feature.html'),
+        minimal: resolve(playgroundRoot, 'minimal.html'),
+        pc: resolve(playgroundRoot, 'pc/index.html'),
         mobile: resolve(playgroundRoot, 'mobile.html'),
       },
     },

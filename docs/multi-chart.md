@@ -1,5 +1,7 @@
 # Multi-chart grids
 
+[Open the multi-chart grids live demo](https://shiye515.github.io/trading-chart/feature.html?feature=multi-chart).
+
 `TradingChartGrid` arranges independent chart children in one, two-column,
 two-row or four-chart layouts. Presets are disabled until enough charts are
 provided. Hidden panels stay mounted, so each chart retains its viewport,

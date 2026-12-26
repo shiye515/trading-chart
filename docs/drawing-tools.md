@@ -1,5 +1,7 @@
 # Drawing tools
 
+[Open the drawing tools live demo](https://shiye515.github.io/trading-chart/feature.html?feature=drawing-tools).
+
 The left toolbar provides Trend line, Arrow line, Polyline, Horizontal line, Horizontal Ray, Vertical line,
 Cross line, Extended line, Ray, Rectangle, Ellipse, Parallel Channel, Gann Box, Andrews' Pitchfork, Triangle pattern,
 Head and Shoulders, Double Top/Bottom, Elliott Impulse Wave, Elliott Correction Wave, Fibonacci retracement, Fibonacci Fan, Fibonacci Arcs, Fibonacci Circles, Fibonacci Spiral, Fibonacci Wedge, Gann Fan, Fibonacci Channel, Fibonacci Time Zones and Trend-Based Fib Extension tools. Annotation tools provides Text, Callout, Price Label, Price Note, Brush and Highlighter; Icons provides

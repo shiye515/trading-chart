@@ -6,7 +6,9 @@ React component library for trading charts.
 
 ### Live demos
 
-- [Desktop demo](https://shiye515.github.io/trading-chart/)
+- [Demo navigation](https://shiye515.github.io/trading-chart/) — focused demos for each feature guide.
+- [Minimal chart](https://shiye515.github.io/trading-chart/minimal.html) — smallest usable chart with synthetic data.
+- [Full PC playground](https://shiye515.github.io/trading-chart/pc/) — the original multi-chart playground.
 - [Mobile debug page](https://shiye515.github.io/trading-chart/mobile.html)
 
 ### Start here

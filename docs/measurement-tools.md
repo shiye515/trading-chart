@@ -1,5 +1,7 @@
 # Measurement tools
 
+[Open the measurement tools live demo](https://shiye515.github.io/trading-chart/feature.html?feature=measurement-tools).
+
 ## Measure
 
 Select **Measure** in the left toolbar and drag between two points in the price

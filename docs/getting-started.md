@@ -1,5 +1,7 @@
 # Getting started
 
+[Open the getting-started live demo](https://shiye515.github.io/trading-chart/feature.html?feature=getting-started).
+
 React component library for trading charts, written in TypeScript and
 published to npm.
 

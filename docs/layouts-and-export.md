@@ -1,5 +1,7 @@
 # Layouts and export
 
+[Open the layouts and export live demo](https://shiye515.github.io/trading-chart/feature.html?feature=layouts-and-export).
+
 This page documents the layout persistence API and the data/image export
 behavior. All type signatures shown below are copied from the TypeScript
 definitions in the package.
