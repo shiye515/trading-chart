@@ -21,6 +21,14 @@ export {
 } from './chartGridLayouts.js'
 export type { Interval } from './intervals.js'
 export type { ChartStyle } from './seriesStyles.js'
+export type { ChartThemeOverrides } from './theme.js'
+export type {
+  ChartBottomToolbarOptions,
+  ChartDrawingToolbarOptions,
+  ChartTopToolbarOptions,
+} from './toolbarOptions.js'
+export { DRAWING_TOOL_IDS } from './toolbarOptions.js'
+export type { DrawingTool } from './drawings/types.js'
 export type { Bar, TimeRange } from './model.js'
 export type {
   ChartLayoutRecord,

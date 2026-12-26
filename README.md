@@ -45,4 +45,4 @@ export function App() {
 }
 ```
 
-The built-in chart uses offline synthetic data. See [Getting started](docs/getting-started.md) for installation and external datafeed setup.
+The built-in chart uses offline synthetic data. The [minimal online demo](https://shiye515.github.io/trading-chart/minimal.html) lets you hide each toolbar and customize up/down and other theme colors. See [Getting started](docs/getting-started.md) for installation and external datafeed setup.

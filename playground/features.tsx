@@ -144,6 +144,39 @@ function FeatureDemo({ feature }: { feature: Feature }) {
       chart = (
         <TradingChart
           {...common}
+          topToolbar={{
+            symbolSearch: true,
+            compare: false,
+            interval: true,
+            chartStyle: true,
+            indicators: false,
+            indicatorTemplates: false,
+            undo: false,
+            redo: false,
+            saveLayout: false,
+            chartLayouts: false,
+            quickSearch: false,
+            settings: true,
+            fullscreen: false,
+            snapshot: false,
+          }}
+          bottomToolbar={{
+            rangeTabs: true,
+            goToDate: false,
+            goToLatest: false,
+            barReplay: false,
+            timezone: false,
+            session: false,
+            percentScale: false,
+            logScale: false,
+            autoScale: true,
+          }}
+          themeOverrides={{
+            upColor: '#22ab94',
+            downColor: '#f7525f',
+            gridColor: '#627087',
+            lineColor: '#8b6cff',
+          }}
           symbol={symbol}
           onSymbolChange={setSymbol}
           interval={interval}
@@ -327,8 +360,10 @@ function FeatureDemo({ feature }: { feature: Feature }) {
         )}
         {feature === 'chart-api' && (
           <>
-            This chart is controlled by React state: use Symbol search and
-            interval controls, then move the crosshair to report the raw bar.
+            This chart exposes only Symbol search, interval/style selectors,
+            Settings, range tabs and Auto scale. The other controls are disabled
+            through the per-feature toolbar options; move the crosshair to
+            report the raw bar.
           </>
         )}
         {feature === 'getting-started' && (

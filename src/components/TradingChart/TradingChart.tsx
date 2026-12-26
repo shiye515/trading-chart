@@ -179,7 +179,21 @@ import {
   resizeIndicatorPaneHeights,
 } from './indicators/layout.js'
 import { createSyntheticBars } from './synthetic.js'
-import { resolveTheme, themeVariables, type ChartThemeId } from './theme.js'
+import {
+  resolveTheme,
+  themeVariables,
+  type ChartThemeId,
+  type ChartThemeOverrides,
+} from './theme.js'
+import {
+  DEFAULT_BOTTOM_TOOLBAR_OPTIONS,
+  DEFAULT_DRAWING_TOOLBAR_OPTIONS,
+  DEFAULT_TOP_TOOLBAR_OPTIONS,
+  DRAWING_TOOL_IDS,
+  type ChartBottomToolbarOptions,
+  type ChartDrawingToolbarOptions,
+  type ChartTopToolbarOptions,
+} from './toolbarOptions.js'
 import { useFullscreen } from './useFullscreen.js'
 import {
   DEFAULT_REPLAY_SPEED,
@@ -333,6 +347,14 @@ export interface TradingChartProps {
   className?: string
   /** Colour scheme of the chart and its shell; `light` when omitted. */
   theme?: ChartThemeId
+  /** Override individual theme tokens, including plot, grid and up/down colors. */
+  themeOverrides?: ChartThemeOverrides
+  /** Per-control top toolbar visibility; omitted controls stay visible. */
+  topToolbar?: ChartTopToolbarOptions
+  /** Per-control bottom toolbar visibility; omitted controls stay visible. */
+  bottomToolbar?: ChartBottomToolbarOptions
+  /** Per-tool and object-control visibility for the drawing toolbar. */
+  drawingToolbar?: ChartDrawingToolbarOptions
   /** Initial style for an uncontrolled chart. Defaults to candles. */
   defaultChartStyle?: ChartStyle
   /** Controls the price series style. */
@@ -527,6 +549,10 @@ export function TradingChart({
   datafeed,
   className,
   theme = 'light',
+  themeOverrides,
+  topToolbar,
+  bottomToolbar,
+  drawingToolbar,
   defaultChartStyle = 'candles',
   chartStyle,
   kagiReversalPercent,
@@ -667,8 +693,33 @@ export function TradingChart({
   } | null>(null)
   const currentTheme =
     themeOverride?.prop === theme ? themeOverride.value : theme
-  const chartTheme = resolveTheme(currentTheme)
+  const chartTheme = useMemo(
+    () => ({ ...resolveTheme(currentTheme), ...themeOverrides }),
+    [currentTheme, themeOverrides],
+  )
   const variables = useMemo(() => themeVariables(chartTheme), [chartTheme])
+  const topToolbarOptions = { ...DEFAULT_TOP_TOOLBAR_OPTIONS, ...topToolbar }
+  const bottomToolbarOptions = {
+    ...DEFAULT_BOTTOM_TOOLBAR_OPTIONS,
+    ...bottomToolbar,
+  }
+  const drawingToolbarOptions = {
+    ...DEFAULT_DRAWING_TOOLBAR_OPTIONS,
+    ...drawingToolbar,
+  }
+  const drawingTools = drawingToolbar?.tools
+  const topToolbarVisible = Object.values(topToolbarOptions).some(Boolean)
+  const bottomToolbarVisible = Object.entries(bottomToolbarOptions).some(
+    ([key, enabled]) => enabled && (key !== 'goToLatest' || showGoToLatest),
+  )
+  const drawingToolbarVisible =
+    Object.keys(DEFAULT_DRAWING_TOOLBAR_OPTIONS).some(
+      (key) =>
+        key !== 'toggleVisibility' &&
+        drawingToolbarOptions[
+          key as keyof typeof DEFAULT_DRAWING_TOOLBAR_OPTIONS
+        ],
+    ) || DRAWING_TOOL_IDS.some((tool) => drawingTools?.[tool] !== false)
 
   const [internalInterval, setInternalInterval] = useState(defaultInterval)
   const [replayIndex, setReplayIndex] = useState<number | null>(null)
@@ -5003,40 +5054,43 @@ export function TradingChart({
         } as CSSProperties
       }
     >
-      <TopToolbar
-        chartStyle={currentStyle}
-        onChartStyleSelect={selectStyle}
-        symbol={currentSymbol}
-        datafeed={feed}
-        onSymbolSelect={selectSymbol}
-        onCompareSelect={addComparisonSymbol}
-        indicatorDefinitions={definitions}
-        onAddIndicator={addIndicator}
-        indicatorTemplateStorage={effectiveIndicatorTemplateStorage}
-        indicatorConfigs={activeIndicatorConfigs}
-        onApplyIndicatorTemplate={applyIndicatorTemplate}
-        settingsRef={settingsTriggerRef}
-        saveLayoutRef={layoutSaveTriggerRef}
-        chartLayoutsRef={chartLayoutsTriggerRef}
-        quickSearchRef={quickSearchTriggerRef}
-        onQuickSearchOpen={openQuickSearch}
-        layoutStorageAvailable={effectiveLayoutStorage !== null}
-        snapshotAvailable={snapshotCapabilities.canvas}
-        clipboardImageAvailable={snapshotCapabilities.clipboard}
-        onSnapshotDownload={onSnapshotDownload}
-        onSnapshotCopy={onSnapshotCopy}
-        activeDialog={activeDialog}
-        onDialogChange={setActiveDialog}
-        interval={currentInterval}
-        onIntervalSelect={selectInterval}
-        intervalDisabled={!intervalControlsEnabled}
-        variables={variables}
-        fullscreen={fullscreen}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onUndo={undoDrawing}
-        onRedo={redoDrawing}
-      />
+      {topToolbarVisible && (
+        <TopToolbar
+          chartStyle={currentStyle}
+          onChartStyleSelect={selectStyle}
+          symbol={currentSymbol}
+          datafeed={feed}
+          onSymbolSelect={selectSymbol}
+          onCompareSelect={addComparisonSymbol}
+          indicatorDefinitions={definitions}
+          onAddIndicator={addIndicator}
+          indicatorTemplateStorage={effectiveIndicatorTemplateStorage}
+          indicatorConfigs={activeIndicatorConfigs}
+          onApplyIndicatorTemplate={applyIndicatorTemplate}
+          settingsRef={settingsTriggerRef}
+          saveLayoutRef={layoutSaveTriggerRef}
+          chartLayoutsRef={chartLayoutsTriggerRef}
+          quickSearchRef={quickSearchTriggerRef}
+          onQuickSearchOpen={openQuickSearch}
+          layoutStorageAvailable={effectiveLayoutStorage !== null}
+          snapshotAvailable={snapshotCapabilities.canvas}
+          clipboardImageAvailable={snapshotCapabilities.clipboard}
+          onSnapshotDownload={onSnapshotDownload}
+          onSnapshotCopy={onSnapshotCopy}
+          activeDialog={activeDialog}
+          onDialogChange={setActiveDialog}
+          interval={currentInterval}
+          onIntervalSelect={selectInterval}
+          intervalDisabled={!intervalControlsEnabled}
+          variables={variables}
+          fullscreen={fullscreen}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={undoDrawing}
+          onRedo={redoDrawing}
+          options={topToolbarOptions}
+        />
+      )}
       {snapshotFeedback && (
         <div
           className={
@@ -5134,52 +5188,58 @@ export function TradingChart({
       />
       <div
         className={
-          leftHidden ? 'tc-chart__body is-left-hidden' : 'tc-chart__body'
+          !drawingToolbarVisible || leftHidden
+            ? 'tc-chart__body is-left-hidden'
+            : 'tc-chart__body'
         }
       >
-        <LeftToolbar
-          hidden={leftHidden}
-          onToggleHidden={() => setLeftHidden((value) => !value)}
-          objectTreeRef={objectTreeTriggerRef}
-          onOpenObjectTree={() => setActiveDialog('objectTree')}
-          tool={drawingState.tool}
-          onToolChange={(tool) => {
-            drawingPreviewRef.current = null
-            brushDrawingRef.current = null
-            rectangleGestureRef.current = null
-            measurementRef.current = null
-            updateDrawingState((previous) => ({ ...previous, tool }))
-            schedule()
-          }}
-          magnetMode={drawingState.magnetMode}
-          onMagnetModeChange={(magnetMode) =>
-            updateDrawingState((previous) => ({ ...previous, magnetMode }))
-          }
-          stayInDrawingMode={drawingState.stayInDrawingMode}
-          onStayInDrawingModeChange={() =>
-            updateDrawingState((previous) => ({
-              ...previous,
-              stayInDrawingMode: !previous.stayInDrawingMode,
-            }))
-          }
-          lockAll={drawingState.lockAll}
-          onLockAllChange={() =>
-            updateDrawingState((previous) => ({
-              ...previous,
-              lockAll: !previous.lockAll,
-            }))
-          }
-          hideAll={drawingState.hideAll}
-          onHideAllChange={() =>
-            updateDrawingState((previous) => ({
-              ...previous,
-              hideAll: !previous.hideAll,
-            }))
-          }
-          hasDrawings={drawingState.objects.length > 0}
-          onClearAll={clearAllDrawings}
-          variables={variables}
-        />
+        {drawingToolbarVisible && (
+          <LeftToolbar
+            hidden={leftHidden}
+            onToggleHidden={() => setLeftHidden((value) => !value)}
+            objectTreeRef={objectTreeTriggerRef}
+            onOpenObjectTree={() => setActiveDialog('objectTree')}
+            tool={drawingState.tool}
+            onToolChange={(tool) => {
+              drawingPreviewRef.current = null
+              brushDrawingRef.current = null
+              rectangleGestureRef.current = null
+              measurementRef.current = null
+              updateDrawingState((previous) => ({ ...previous, tool }))
+              schedule()
+            }}
+            magnetMode={drawingState.magnetMode}
+            onMagnetModeChange={(magnetMode) =>
+              updateDrawingState((previous) => ({ ...previous, magnetMode }))
+            }
+            stayInDrawingMode={drawingState.stayInDrawingMode}
+            onStayInDrawingModeChange={() =>
+              updateDrawingState((previous) => ({
+                ...previous,
+                stayInDrawingMode: !previous.stayInDrawingMode,
+              }))
+            }
+            lockAll={drawingState.lockAll}
+            onLockAllChange={() =>
+              updateDrawingState((previous) => ({
+                ...previous,
+                lockAll: !previous.lockAll,
+              }))
+            }
+            hideAll={drawingState.hideAll}
+            onHideAllChange={() =>
+              updateDrawingState((previous) => ({
+                ...previous,
+                hideAll: !previous.hideAll,
+              }))
+            }
+            hasDrawings={drawingState.objects.length > 0}
+            onClearAll={clearAllDrawings}
+            variables={variables}
+            options={drawingToolbarOptions}
+            toolVisibility={drawingTools}
+          />
+        )}
         <div className="tc-chart__main">
           <div
             ref={plotRef}
@@ -5505,44 +5565,47 @@ export function TradingChart({
               onScrollRight={() => runTouchNavigation('scrollRight')}
             />
           </div>
-          <BottomToolbar
-            {...axisControls}
-            activeRange={selectedRange}
-            onRangeSelect={selectRange}
-            showGoToLatest={showGoToLatest}
-            onGoToLatest={goToLatest}
-            rangesDisabled={
-              !intervalControlsEnabled ||
-              activeReplayIndex !== null ||
-              activeReplaySelecting
-            }
-            replayEnabled={bars.length >= 2}
-            replayActive={activeReplayIndex !== null}
-            replaySelecting={activeReplaySelecting}
-            replayPlaying={activeReplayPlaying}
-            replayPosition={activeReplayIndex ?? 0}
-            replayTotal={bars.length}
-            replaySpeed={replaySpeed}
-            onReplaySpeedChange={setReplaySpeed}
-            onReplayStart={beginReplaySelection}
-            onReplayCancelSelection={cancelReplaySelection}
-            onReplayPlayPause={toggleReplayPlaying}
-            onReplayStep={stepReplay}
-            onReplayExit={exitReplay}
-            goToRef={goToTriggerRef}
-            timezoneRef={timezoneTriggerRef}
-            timezoneLabel={timezoneLabel}
-            timezoneDialogOpen={activeDialog === 'timezone'}
-            onOpenTimezone={() => setActiveDialog('timezone')}
-            sessionEnabled={sessionEnabled}
-            sessionMode={sessionMode}
-            onSessionModeChange={setSessionMode}
-            variables={variables}
-            onOpenGoTo={() => {
-              setGoToMessage(null)
-              setActiveDialog('goTo')
-            }}
-          />
+          {bottomToolbarVisible && (
+            <BottomToolbar
+              {...axisControls}
+              activeRange={selectedRange}
+              onRangeSelect={selectRange}
+              showGoToLatest={showGoToLatest}
+              onGoToLatest={goToLatest}
+              rangesDisabled={
+                !intervalControlsEnabled ||
+                activeReplayIndex !== null ||
+                activeReplaySelecting
+              }
+              replayEnabled={bars.length >= 2}
+              replayActive={activeReplayIndex !== null}
+              replaySelecting={activeReplaySelecting}
+              replayPlaying={activeReplayPlaying}
+              replayPosition={activeReplayIndex ?? 0}
+              replayTotal={bars.length}
+              replaySpeed={replaySpeed}
+              onReplaySpeedChange={setReplaySpeed}
+              onReplayStart={beginReplaySelection}
+              onReplayCancelSelection={cancelReplaySelection}
+              onReplayPlayPause={toggleReplayPlaying}
+              onReplayStep={stepReplay}
+              onReplayExit={exitReplay}
+              goToRef={goToTriggerRef}
+              timezoneRef={timezoneTriggerRef}
+              timezoneLabel={timezoneLabel}
+              timezoneDialogOpen={activeDialog === 'timezone'}
+              onOpenTimezone={() => setActiveDialog('timezone')}
+              sessionEnabled={sessionEnabled}
+              sessionMode={sessionMode}
+              onSessionModeChange={setSessionMode}
+              variables={variables}
+              onOpenGoTo={() => {
+                setGoToMessage(null)
+                setActiveDialog('goTo')
+              }}
+              options={bottomToolbarOptions}
+            />
+          )}
           <ObjectTreeDialog
             open={activeDialog === 'objectTree'}
             triggerRef={objectTreeTriggerRef}

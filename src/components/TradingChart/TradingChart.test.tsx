@@ -24,6 +24,7 @@ import { TradingChart, type BarClickEvent } from './TradingChart.js'
 import { TradingChartGrid } from './TradingChartGrid.js'
 import { layoutTextAnnotation } from './drawings/textAnnotation.js'
 import { darkTheme, lightTheme } from './theme.js'
+import { DRAWING_TOOL_IDS } from './toolbarOptions.js'
 import { createSyntheticDatafeed } from './syntheticDatafeed.js'
 import {
   parseLayoutState,
@@ -15308,6 +15309,109 @@ describe('TradingChart chrome', () => {
     expect(bottom.lastElementChild?.lastElementChild).toHaveAccessibleName(
       'Auto scale',
     )
+  })
+
+  it('can hide each toolbar and override chart theme colors', () => {
+    const { container } = render(
+      <TradingChart
+        topToolbar={{
+          symbolSearch: false,
+          compare: false,
+          interval: false,
+          chartStyle: false,
+          indicators: false,
+          indicatorTemplates: false,
+          undo: false,
+          redo: false,
+          saveLayout: false,
+          chartLayouts: false,
+          quickSearch: false,
+          settings: false,
+          fullscreen: false,
+          snapshot: false,
+        }}
+        bottomToolbar={{
+          rangeTabs: false,
+          goToDate: false,
+          goToLatest: false,
+          barReplay: false,
+          timezone: false,
+          session: false,
+          percentScale: false,
+          logScale: false,
+          autoScale: false,
+        }}
+        drawingToolbar={{
+          tools: Object.fromEntries(
+            DRAWING_TOOL_IDS.map((tool) => [tool, false]),
+          ),
+          magnetMode: false,
+          stayInDrawingMode: false,
+          lockAll: false,
+          hideAll: false,
+          removeAll: false,
+          objectTree: false,
+          toggleVisibility: false,
+        }}
+        themeOverrides={{
+          background: '#101820',
+          upColor: '#36c98f',
+          downColor: '#ff6b6b',
+          gridColor: '#334455',
+        }}
+      />,
+    )
+    const root = container.firstElementChild as HTMLElement
+    expect(root.querySelector('.tc-chart__top')).toBeNull()
+    expect(root.querySelector('.tc-chart__left')).toBeNull()
+    expect(root.querySelector('.tc-chart__bottom')).toBeNull()
+    expect(root.querySelector('.tc-chart__plot')).toBeInTheDocument()
+    expect(root.style.getPropertyValue('--tc-background')).toBe('#101820')
+    expect(root.style.getPropertyValue('--tc-up-color')).toBe('#36c98f')
+    expect(root.style.getPropertyValue('--tc-down-color')).toBe('#ff6b6b')
+    expect(root.style.getPropertyValue('--tc-grid-color')).toBe('#334455')
+  })
+
+  it('keeps only enabled top toolbar controls and hides an empty bottom bar', () => {
+    const { container } = render(
+      <TradingChart
+        topToolbar={{
+          symbolSearch: false,
+          compare: false,
+          interval: false,
+          chartStyle: false,
+          indicators: false,
+          indicatorTemplates: false,
+          undo: false,
+          redo: false,
+          saveLayout: false,
+          chartLayouts: false,
+          quickSearch: false,
+          settings: true,
+          fullscreen: false,
+          snapshot: false,
+        }}
+        bottomToolbar={{
+          rangeTabs: false,
+          goToDate: false,
+          goToLatest: false,
+          barReplay: false,
+          timezone: false,
+          session: false,
+          percentScale: false,
+          logScale: false,
+          autoScale: false,
+        }}
+      />,
+    )
+    const root = container.firstElementChild as HTMLElement
+    const top = root.querySelector('.tc-chart__top')
+    expect(top).toBeInTheDocument()
+    expect(within(top as HTMLElement).getAllByRole('button')).toHaveLength(1)
+    expect(
+      within(top as HTMLElement).getByRole('button', { name: 'Settings' }),
+    ).toBeInTheDocument()
+    expect(root.querySelector('.tc-chart__bottom')).toBeNull()
   })
 
   it('gives every button its own accessible name and a tooltip', () => {

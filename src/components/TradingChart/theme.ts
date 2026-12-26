@@ -48,6 +48,9 @@ export interface ChartTheme {
   fontFamily: string
 }
 
+/** Optional theme token overrides applied after the selected light/dark theme. */
+export type ChartThemeOverrides = Partial<Omit<ChartTheme, 'id'>>
+
 const FONT_FAMILY =
   "-apple-system, 'system-ui', 'Trebuchet MS', Roboto, Ubuntu, sans-serif"
 

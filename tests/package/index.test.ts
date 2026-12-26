@@ -49,6 +49,7 @@ describe('built package', () => {
     const result = await probe(esmScript)
     expect(result.keys).toEqual([
       'BUILTIN_INDICATORS',
+      'DRAWING_TOOL_IDS',
       'Hello',
       'TradingChart',
       'TradingChartGrid',
@@ -110,6 +111,7 @@ describe('built package', () => {
     const result = await probe(cjsScript)
     expect(result.keys).toEqual([
       'BUILTIN_INDICATORS',
+      'DRAWING_TOOL_IDS',
       'Hello',
       'TradingChart',
       'TradingChartGrid',

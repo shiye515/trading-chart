@@ -33,6 +33,7 @@ describe('package root exports', () => {
   it('exposes the public component API', () => {
     expect(Object.keys(exports).sort()).toEqual([
       'BUILTIN_INDICATORS',
+      'DRAWING_TOOL_IDS',
       'Hello',
       'TradingChart',
       'TradingChartGrid',

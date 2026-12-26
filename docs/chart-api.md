@@ -7,42 +7,46 @@
 All props are optional. The chart injects its styles on mount. Each instance
 can switch between light and dark themes without resetting the viewport.
 
-| Prop                           | Type                                               | Default or behavior                                                          |
-| ------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `data`                         | `readonly Bar[]`                                   | Omit for deterministic synthetic OHLCV data.                                 |
-| `datafeed`                     | `Datafeed`                                         | Optional live minute source; explicit `data` (including `[]`) wins.          |
-| `className`                    | `string`                                           | Extra classes on the chart group.                                            |
-| `theme`                        | `ChartThemeId` (`'light' \| 'dark'`)               | `'light'`                                                                    |
-| `watermark`                    | `string`                                           | Optional low-contrast text centered over the price plot.                     |
-| `pricePrecision`               | `number`                                           | Optional 0–10 decimal places for displayed primary prices.                   |
-| `chartStyle`                   | `ChartStyle`                                       | Controls the price series style.                                             |
-| `defaultChartStyle`            | `ChartStyle`                                       | `'candles'` for an uncontrolled chart.                                       |
-| `onChartStyleChange`           | `(style: ChartStyle) => void`                      | Reports a style selection in either mode.                                    |
-| `kagiReversalPercent`          | `number`                                           | `1`; Kagi reversal percentage, valid from 0.1 to 50.                         |
-| `pointAndFigureBoxSizePercent` | `number`                                           | `1`; fixed Point & Figure box size as a percent of the first valid close.    |
-| `pointAndFigureReversalBoxes`  | `number`                                           | `3`; integer 2–10 boxes required to reverse an X/O column.                   |
-| `rangeBarSizePercent`          | `number`                                           | `1`; fixed Range bar span as a percent of the first valid close.             |
-| `symbol`                       | `string`                                           | `'DEMO'` in the toolbar and accessible name.                                 |
-| `onSymbolChange`               | `(symbol: string) => void`                         | Reports symbol requests; together with `symbol` makes selection controlled.  |
-| `symbolDescription`            | `string`                                           | `'Demo'` in the legend.                                                      |
-| `exchange`                     | `string`                                           | `'Synthetic'` in the legend.                                                 |
-| `defaultInterval`              | `Interval`                                         | `'1h'` for an uncontrolled chart.                                            |
-| `defaultVisibleBars`           | `number`                                           | `650`; integer 1–6,000 for default/reset view and initial Datafeed history.  |
-| `interval`                     | `Interval`                                         | Controls the selected interval.                                              |
-| `onIntervalChange`             | `(interval: Interval) => void`                     | Receives a selection from the toolbar, legend or range tabs.                 |
-| `visibleTimeRange`             | `TimeRange`                                        | Controls the visible UTC millisecond range when supplied.                    |
-| `onVisibleTimeRangeChange`     | `(range: TimeRange) => void`                       | Receives pan/zoom requests or observes local range changes.                  |
-| `onCrosshairMove`              | `(event: CrosshairMoveEvent \| null) => void`      | Reports the local or synchronized crosshair.                                 |
-| `crosshairColor`               | `string`                                           | Crosshair stroke color; defaults to the current theme.                       |
-| `crosshairLineStyle`           | `'solid' \| 'dashed' \| 'dotted'`                  | Crosshair stroke style; `'dashed'` by default.                               |
-| `onBarClick`                   | `(event: BarClickEvent) => void`                   | Reports a completed Cursor-mode bar click or tap.                            |
-| `onPriceAlert`                 | `(event: PriceAlertEvent) => void`                 | Reports each one-shot local price-alert crossing.                            |
-| `indicators`                   | `readonly IndicatorConfig[]`                       | Controlled active indicator instances.                                       |
-| `defaultIndicators`            | `readonly IndicatorConfig[]`                       | Initial indicator instances in uncontrolled mode.                            |
-| `onIndicatorsChange`           | `(indicators: readonly IndicatorConfig[]) => void` | Reports proposed indicator additions, changes and removals.                  |
-| `indicatorDefinitions`         | `readonly IndicatorDefinition[]`                   | Custom synchronous indicator definitions; built-ins are included by default. |
-| `layoutStorage`                | `LayoutStorage \| null`                            | Omit for browser `localStorage`; pass `null` to disable it.                  |
-| `indicatorTemplateStorage`     | `IndicatorTemplateStorage \| null`                 | Omit for browser `localStorage`; pass `null` to disable templates.           |
+| Prop                           | Type                                               | Default or behavior                                                            |
+| ------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `data`                         | `readonly Bar[]`                                   | Omit for deterministic synthetic OHLCV data.                                   |
+| `datafeed`                     | `Datafeed`                                         | Optional live minute source; explicit `data` (including `[]`) wins.            |
+| `className`                    | `string`                                           | Extra classes on the chart group.                                              |
+| `theme`                        | `ChartThemeId` (`'light' \| 'dark'`)               | `'light'`                                                                      |
+| `themeOverrides`               | `ChartThemeOverrides`                              | Partial overrides for plot, series, grid, text, crosshair and UI theme tokens. |
+| `topToolbar`                   | `ChartTopToolbarOptions`                           | Per-control top toolbar visibility; omitted controls remain visible.           |
+| `drawingToolbar`               | `ChartDrawingToolbarOptions`                       | Per-tool and object-control visibility for the drawing toolbar.                |
+| `bottomToolbar`                | `ChartBottomToolbarOptions`                        | Per-control bottom toolbar visibility; omitted controls remain visible.        |
+| `watermark`                    | `string`                                           | Optional low-contrast text centered over the price plot.                       |
+| `pricePrecision`               | `number`                                           | Optional 0–10 decimal places for displayed primary prices.                     |
+| `chartStyle`                   | `ChartStyle`                                       | Controls the price series style.                                               |
+| `defaultChartStyle`            | `ChartStyle`                                       | `'candles'` for an uncontrolled chart.                                         |
+| `onChartStyleChange`           | `(style: ChartStyle) => void`                      | Reports a style selection in either mode.                                      |
+| `kagiReversalPercent`          | `number`                                           | `1`; Kagi reversal percentage, valid from 0.1 to 50.                           |
+| `pointAndFigureBoxSizePercent` | `number`                                           | `1`; fixed Point & Figure box size as a percent of the first valid close.      |
+| `pointAndFigureReversalBoxes`  | `number`                                           | `3`; integer 2–10 boxes required to reverse an X/O column.                     |
+| `rangeBarSizePercent`          | `number`                                           | `1`; fixed Range bar span as a percent of the first valid close.               |
+| `symbol`                       | `string`                                           | `'DEMO'` in the toolbar and accessible name.                                   |
+| `onSymbolChange`               | `(symbol: string) => void`                         | Reports symbol requests; together with `symbol` makes selection controlled.    |
+| `symbolDescription`            | `string`                                           | `'Demo'` in the legend.                                                        |
+| `exchange`                     | `string`                                           | `'Synthetic'` in the legend.                                                   |
+| `defaultInterval`              | `Interval`                                         | `'1h'` for an uncontrolled chart.                                              |
+| `defaultVisibleBars`           | `number`                                           | `650`; integer 1–6,000 for default/reset view and initial Datafeed history.    |
+| `interval`                     | `Interval`                                         | Controls the selected interval.                                                |
+| `onIntervalChange`             | `(interval: Interval) => void`                     | Receives a selection from the toolbar, legend or range tabs.                   |
+| `visibleTimeRange`             | `TimeRange`                                        | Controls the visible UTC millisecond range when supplied.                      |
+| `onVisibleTimeRangeChange`     | `(range: TimeRange) => void`                       | Receives pan/zoom requests or observes local range changes.                    |
+| `onCrosshairMove`              | `(event: CrosshairMoveEvent \| null) => void`      | Reports the local or synchronized crosshair.                                   |
+| `crosshairColor`               | `string`                                           | Crosshair stroke color; defaults to the current theme.                         |
+| `crosshairLineStyle`           | `'solid' \| 'dashed' \| 'dotted'`                  | Crosshair stroke style; `'dashed'` by default.                                 |
+| `onBarClick`                   | `(event: BarClickEvent) => void`                   | Reports a completed Cursor-mode bar click or tap.                              |
+| `onPriceAlert`                 | `(event: PriceAlertEvent) => void`                 | Reports each one-shot local price-alert crossing.                              |
+| `indicators`                   | `readonly IndicatorConfig[]`                       | Controlled active indicator instances.                                         |
+| `defaultIndicators`            | `readonly IndicatorConfig[]`                       | Initial indicator instances in uncontrolled mode.                              |
+| `onIndicatorsChange`           | `(indicators: readonly IndicatorConfig[]) => void` | Reports proposed indicator additions, changes and removals.                    |
+| `indicatorDefinitions`         | `readonly IndicatorDefinition[]`                   | Custom synchronous indicator definitions; built-ins are included by default.   |
+| `layoutStorage`                | `LayoutStorage \| null`                            | Omit for browser `localStorage`; pass `null` to disable it.                    |
+| `indicatorTemplateStorage`     | `IndicatorTemplateStorage \| null`                 | Omit for browser `localStorage`; pass `null` to disable templates.             |
 
 Invalid or fractional `defaultVisibleBars` values fall back to 650. An explicit
 `visibleTimeRange` controls the viewport when supplied.
@@ -55,6 +59,175 @@ formatting; an explicit `pricePrecision` always takes precedence.
 
 Crosshair color and line style affect local and synchronized guide strokes;
 they do not change crosshair labels or callback values.
+
+`themeOverrides` is a partial object. Omitted tokens inherit the selected
+`theme`; supplied tokens override that theme for the canvas and chart shell.
+It accepts the following token names, all with type `string`:
+
+```ts
+type ChartThemeOverrides = Partial<{
+  background: string
+  frame: string
+  textColor: string
+  axisMajorColor: string
+  axisMinorColor: string
+  mutedTextColor: string
+  gridColor: string
+  upColor: string
+  downColor: string
+  lineColor: string
+  areaTopColor: string
+  areaBottomColor: string
+  upFillColor: string
+  downFillColor: string
+  volumeUpColor: string
+  volumeDownColor: string
+  crosshairColor: string
+  crosshairLabelBackground: string
+  crosshairLabelTextColor: string
+  hoverColor: string
+  activeColor: string
+  borderColor: string
+  menuBackground: string
+  menuShadow: string
+  menuHeadingColor: string
+  menuSelectedBackground: string
+  menuSelectedTextColor: string
+  tooltipBackground: string
+  tooltipTextColor: string
+  fontFamily: string
+}>
+```
+
+Minimal configurable example:
+
+```tsx
+import {
+  DRAWING_TOOL_IDS,
+  TradingChart,
+  type ChartDrawingToolbarOptions,
+  type DrawingTool,
+} from 'trading-chart-pro'
+
+const hideDrawingToolbar: ChartDrawingToolbarOptions = {
+  tools: Object.fromEntries(
+    DRAWING_TOOL_IDS.map((tool) => [tool, false]),
+  ) as Partial<Record<DrawingTool, boolean>>,
+  magnetMode: false,
+  stayInDrawingMode: false,
+  lockAll: false,
+  hideAll: false,
+  removeAll: false,
+  objectTree: false,
+  toggleVisibility: false,
+}
+
+export function CompactChart() {
+  return (
+    <div style={{ height: 520 }}>
+      <TradingChart
+        topToolbar={{
+          symbolSearch: false,
+          compare: false,
+          interval: false,
+          chartStyle: false,
+          indicators: false,
+          indicatorTemplates: false,
+          undo: false,
+          redo: false,
+          saveLayout: false,
+          chartLayouts: false,
+          quickSearch: false,
+          settings: false,
+          fullscreen: false,
+          snapshot: false,
+        }}
+        bottomToolbar={{
+          rangeTabs: false,
+          goToDate: false,
+          goToLatest: false,
+          barReplay: false,
+          timezone: false,
+          session: false,
+          percentScale: false,
+          logScale: false,
+          autoScale: false,
+        }}
+        drawingToolbar={hideDrawingToolbar}
+        themeOverrides={{
+          upColor: '#31b887',
+          downColor: '#e75c68',
+          background: '#101820',
+          gridColor: '#263746',
+          textColor: '#e7edf2',
+        }}
+      />
+    </div>
+  )
+}
+```
+
+Each toolbar config is partial: a property omitted from its object stays
+visible. A control set to `false` is removed. If no controls remain in a toolbar,
+the whole toolbar is removed from the layout. For the drawing toolbar,
+`tools` maps each `DrawingTool` id to a visibility boolean; menu buttons are
+kept only while at least one tool in that menu remains enabled. Drawing actions
+(`magnetMode`, `stayInDrawingMode`, `lockAll`, `hideAll`, `removeAll`, and
+`objectTree`) are configured independently. `toggleVisibility` controls the
+collapse button but does not keep the toolbar mounted by itself.
+
+Drawing toolbar options (`ChartDrawingToolbarOptions`):
+
+| Property            | Type                                    | Control                                                               |
+| ------------------- | --------------------------------------- | --------------------------------------------------------------------- |
+| `tools`             | `Partial<Record<DrawingTool, boolean>>` | Individual drawing tools, including `cursor`, `measure` and `zoomIn`. |
+| `magnetMode`        | `boolean`                               | Magnet snapping mode menu.                                            |
+| `stayInDrawingMode` | `boolean`                               | Stay in drawing mode toggle.                                          |
+| `lockAll`           | `boolean`                               | Lock all drawings toggle.                                             |
+| `hideAll`           | `boolean`                               | Hide all drawings toggle.                                             |
+| `removeAll`         | `boolean`                               | Remove all drawings action.                                           |
+| `objectTree`        | `boolean`                               | Object tree dialog.                                                   |
+| `toggleVisibility`  | `boolean`                               | Collapse/expand drawing toolbar button.                               |
+
+`DRAWING_TOOL_IDS` is an exported `readonly DrawingTool[]` with every tool id.
+It is useful when constructing a config that hides all drawing tools:
+
+```ts
+const tools = Object.fromEntries(
+  DRAWING_TOOL_IDS.map((tool) => [tool, false]),
+) as Partial<Record<DrawingTool, boolean>>
+```
+
+Top toolbar controls (`ChartTopToolbarOptions`):
+
+| Property                     | Type      | Control                       |
+| ---------------------------- | --------- | ----------------------------- |
+| `symbolSearch`               | `boolean` | Symbol search                 |
+| `compare`                    | `boolean` | Compare symbols               |
+| `interval`                   | `boolean` | Interval selector             |
+| `chartStyle`                 | `boolean` | Chart style selector          |
+| `indicators`                 | `boolean` | Indicator picker              |
+| `indicatorTemplates`         | `boolean` | Indicator templates           |
+| `undo`, `redo`               | `boolean` | Drawing history actions       |
+| `saveLayout`, `chartLayouts` | `boolean` | Save and restore layouts      |
+| `quickSearch`                | `boolean` | Quick search                  |
+| `settings`                   | `boolean` | Chart settings                |
+| `fullscreen`                 | `boolean` | Fullscreen toggle             |
+| `snapshot`                   | `boolean` | Snapshot menu (download/copy) |
+
+Bottom toolbar controls (`ChartBottomToolbarOptions`):
+
+| Property       | Type      | Control                                |
+| -------------- | --------- | -------------------------------------- |
+| `rangeTabs`    | `boolean` | Time-range tabs                        |
+| `goToDate`     | `boolean` | Go to date/time                        |
+| `goToLatest`   | `boolean` | Go to latest bar action when available |
+| `barReplay`    | `boolean` | Replay start and playback controls     |
+| `timezone`     | `boolean` | Timezone selector                      |
+| `session`      | `boolean` | Regular/extended session selector      |
+| `percentScale` | `boolean` | Percent scale toggle                   |
+| `logScale`     | `boolean` | Log scale toggle                       |
+| `autoScale`    | `boolean` | Automatic price scale toggle           |
 
 ## Core data types
 

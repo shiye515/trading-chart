@@ -145,6 +145,7 @@ export interface DrawingToolMenuProps {
   tool: DrawingTool
   onSelect: (tool: DrawingTool) => void
   variables: ThemeVariables
+  hiddenTools?: readonly DrawingTool[]
 }
 
 /** Radio menu for selecting one of the drawing tools in a toolbar group. */
@@ -153,14 +154,18 @@ export function DrawingToolMenu({
   tool,
   onSelect,
   variables,
-}: DrawingToolMenuProps): ReactElement {
+  hiddenTools = [],
+}: DrawingToolMenuProps): ReactElement | null {
   const anchorRef = useRef<HTMLButtonElement | null>(null)
   const [open, setOpen] = useState(false)
-  const tools = TOOLS[group]
+  const tools = TOOLS[group].filter((item) => !hiddenTools.includes(item.id))
+  if (tools.length === 0) return null
   const active = tools.find((item) => item.id === tool)
   const label =
     group === 'lines'
-      ? 'Trend line'
+      ? tools.length < TOOLS[group].length
+        ? (active?.name ?? tools[0]?.name ?? 'Line tools')
+        : 'Trend line'
       : group === 'shapes'
         ? 'Geometric shapes'
         : group === 'annotations'

@@ -3,6 +3,10 @@ import type { Datafeed, SymbolSearchResult } from '../datafeed.js'
 import type { Interval } from '../intervals.js'
 import type { ChartStyle } from '../seriesStyles.js'
 import type { ThemeVariables } from '../theme.js'
+import {
+  DEFAULT_TOP_TOOLBAR_OPTIONS,
+  type ChartTopToolbarOptions,
+} from '../toolbarOptions.js'
 import type { FullscreenController } from '../useFullscreen.js'
 import type {
   IndicatorConfig,
@@ -85,6 +89,7 @@ export interface TopToolbarProps {
   canRedo: boolean
   onUndo: () => void
   onRedo: () => void
+  options?: ChartTopToolbarOptions
 }
 
 /** The toolbar above the chart. */
@@ -121,134 +126,187 @@ export function TopToolbar({
   canRedo,
   onUndo,
   onRedo,
+  options = DEFAULT_TOP_TOOLBAR_OPTIONS,
 }: TopToolbarProps): ReactElement {
   const symbolRef = useRef<HTMLButtonElement>(null)
   const compareRef = useRef<HTMLButtonElement>(null)
   const indicatorRef = useRef<HTMLButtonElement>(null)
   const indicatorTemplatesRef = useRef<HTMLButtonElement>(null)
+  const hasPrimaryControls =
+    options.symbolSearch ||
+    options.compare ||
+    options.interval ||
+    options.chartStyle ||
+    options.indicators ||
+    options.indicatorTemplates
+  const hasHistoryControls = options.undo || options.redo
+  const hasLayoutControls = options.saveLayout || options.chartLayouts
+  const hasUtilityControls =
+    options.quickSearch ||
+    options.settings ||
+    options.fullscreen ||
+    options.snapshot
   return (
     <>
       <div className="tc-chart__top tc-toolbar">
-        <div className="tc-toolbar__group tc-toolbar__group--start">
-          <ToolbarButton
-            ref={symbolRef}
-            label="Symbol search"
-            icon={<SearchIcon />}
-            className="tc-btn--symbol"
-            onClick={() => onDialogChange('symbol')}
-          >
-            {symbol}
-          </ToolbarButton>
-          <ToolbarButton
-            ref={compareRef}
-            label="Compare"
-            icon={<CompareIcon />}
-            disabled={!datafeed}
-            unavailableHint="Requires a connected datafeed"
-            aria-haspopup="dialog"
-            aria-expanded={activeDialog === 'compare'}
-            onClick={() => onDialogChange('compare')}
-          />
-          <IntervalMenu
-            interval={interval}
-            onSelect={onIntervalSelect}
-            disabled={intervalDisabled}
-            variant="toolbar"
-            variables={variables}
-          />
-          <StyleMenu
-            chartStyle={chartStyle}
-            onSelect={onChartStyleSelect}
-            variables={variables}
-          />
-          <ToolbarButton
-            ref={indicatorRef}
-            label="Indicators"
-            icon={<IndicatorsIcon />}
-            onClick={() => onDialogChange('indicators')}
-          >
-            Indicators
-          </ToolbarButton>
-          <ToolbarButton
-            ref={indicatorTemplatesRef}
-            label="Indicator templates"
-            icon={<TemplatesIcon />}
-            disabled={!indicatorTemplateStorage}
-            unavailableHint="Indicator template storage is unavailable"
-            aria-haspopup="dialog"
-            aria-expanded={activeDialog === 'indicatorTemplates'}
-            onClick={() => onDialogChange('indicatorTemplates')}
-          />
-          <span className="tc-separator" aria-hidden="true" />
-          <ToolbarButton
-            label="Undo"
-            icon={<UndoIcon />}
-            disabled={!canUndo}
-            unavailableHint="Nothing to undo"
-            onClick={onUndo}
-          />
-          <ToolbarButton
-            label="Redo"
-            icon={<RedoIcon />}
-            disabled={!canRedo}
-            unavailableHint="Nothing to redo"
-            onClick={onRedo}
-          />
-        </div>
-        <div className="tc-toolbar__group tc-toolbar__group--end">
-          <ToolbarButton
-            ref={saveLayoutRef}
-            label="Save chart layout"
-            icon={<SaveIcon />}
-            disabled={!layoutStorageAvailable}
-            onClick={() => onDialogChange('saveLayout')}
-          >
-            Save
-          </ToolbarButton>
-          <ToolbarButton
-            ref={chartLayoutsRef}
-            label="Chart layouts"
-            icon={<LayoutsIcon />}
-            disabled={!layoutStorageAvailable}
-            onClick={() => onDialogChange('chartLayouts')}
-          />
-          <span className="tc-separator" aria-hidden="true" />
-          <ToolbarButton
-            ref={quickSearchRef}
-            label="Quick search"
-            icon={<QuickSearchIcon />}
-            aria-haspopup="dialog"
-            aria-expanded={activeDialog === 'quickSearch'}
-            onClick={() => onQuickSearchOpen(quickSearchRef.current)}
-          />
-          <ToolbarButton
-            ref={settingsRef}
-            label="Settings"
-            icon={<SettingsIcon />}
-            onClick={() => onDialogChange('settings')}
-          />
-          <ToolbarButton
-            label={
-              fullscreen.isFullscreen ? 'Exit full screen' : 'Enter full screen'
-            }
-            icon={
-              fullscreen.isFullscreen ? (
-                <ExitFullscreenIcon />
-              ) : (
-                <FullscreenIcon />
-              )
-            }
-            disabled={!fullscreen.supported}
-            onClick={fullscreen.toggle}
-          />
-          <SnapshotMenu
-            canvasAvailable={snapshotAvailable}
-            clipboardAvailable={clipboardImageAvailable}
-            variables={variables}
-            onDownload={onSnapshotDownload}
-            onCopy={onSnapshotCopy}
-          />
-        </div>
+        {(hasPrimaryControls || hasHistoryControls) && (
+          <div className="tc-toolbar__group tc-toolbar__group--start">
+            {options.symbolSearch && (
+              <ToolbarButton
+                ref={symbolRef}
+                label="Symbol search"
+                icon={<SearchIcon />}
+                className="tc-btn--symbol"
+                onClick={() => onDialogChange('symbol')}
+              >
+                {symbol}
+              </ToolbarButton>
+            )}
+            {options.compare && (
+              <ToolbarButton
+                ref={compareRef}
+                label="Compare"
+                icon={<CompareIcon />}
+                disabled={!datafeed}
+                unavailableHint="Requires a connected datafeed"
+                aria-haspopup="dialog"
+                aria-expanded={activeDialog === 'compare'}
+                onClick={() => onDialogChange('compare')}
+              />
+            )}
+            {options.interval && (
+              <IntervalMenu
+                interval={interval}
+                onSelect={onIntervalSelect}
+                disabled={intervalDisabled}
+                variant="toolbar"
+                variables={variables}
+              />
+            )}
+            {options.chartStyle && (
+              <StyleMenu
+                chartStyle={chartStyle}
+                onSelect={onChartStyleSelect}
+                variables={variables}
+              />
+            )}
+            {options.indicators && (
+              <ToolbarButton
+                ref={indicatorRef}
+                label="Indicators"
+                icon={<IndicatorsIcon />}
+                onClick={() => onDialogChange('indicators')}
+              >
+                Indicators
+              </ToolbarButton>
+            )}
+            {options.indicatorTemplates && (
+              <ToolbarButton
+                ref={indicatorTemplatesRef}
+                label="Indicator templates"
+                icon={<TemplatesIcon />}
+                disabled={!indicatorTemplateStorage}
+                unavailableHint="Indicator template storage is unavailable"
+                aria-haspopup="dialog"
+                aria-expanded={activeDialog === 'indicatorTemplates'}
+                onClick={() => onDialogChange('indicatorTemplates')}
+              />
+            )}
+            {hasPrimaryControls && hasHistoryControls && (
+              <span className="tc-separator" aria-hidden="true" />
+            )}
+            {options.undo && (
+              <ToolbarButton
+                label="Undo"
+                icon={<UndoIcon />}
+                disabled={!canUndo}
+                unavailableHint="Nothing to undo"
+                onClick={onUndo}
+              />
+            )}
+            {options.redo && (
+              <ToolbarButton
+                label="Redo"
+                icon={<RedoIcon />}
+                disabled={!canRedo}
+                unavailableHint="Nothing to redo"
+                onClick={onRedo}
+              />
+            )}
+          </div>
+        )}
+        {(hasLayoutControls || hasUtilityControls) && (
+          <div className="tc-toolbar__group tc-toolbar__group--end">
+            {options.saveLayout && (
+              <ToolbarButton
+                ref={saveLayoutRef}
+                label="Save chart layout"
+                icon={<SaveIcon />}
+                disabled={!layoutStorageAvailable}
+                onClick={() => onDialogChange('saveLayout')}
+              >
+                Save
+              </ToolbarButton>
+            )}
+            {options.chartLayouts && (
+              <ToolbarButton
+                ref={chartLayoutsRef}
+                label="Chart layouts"
+                icon={<LayoutsIcon />}
+                disabled={!layoutStorageAvailable}
+                onClick={() => onDialogChange('chartLayouts')}
+              />
+            )}
+            {hasLayoutControls && hasUtilityControls && (
+              <span className="tc-separator" aria-hidden="true" />
+            )}
+            {options.quickSearch && (
+              <ToolbarButton
+                ref={quickSearchRef}
+                label="Quick search"
+                icon={<QuickSearchIcon />}
+                aria-haspopup="dialog"
+                aria-expanded={activeDialog === 'quickSearch'}
+                onClick={() => onQuickSearchOpen(quickSearchRef.current)}
+              />
+            )}
+            {options.settings && (
+              <ToolbarButton
+                ref={settingsRef}
+                label="Settings"
+                icon={<SettingsIcon />}
+                onClick={() => onDialogChange('settings')}
+              />
+            )}
+            {options.fullscreen && (
+              <ToolbarButton
+                label={
+                  fullscreen.isFullscreen
+                    ? 'Exit full screen'
+                    : 'Enter full screen'
+                }
+                icon={
+                  fullscreen.isFullscreen ? (
+                    <ExitFullscreenIcon />
+                  ) : (
+                    <FullscreenIcon />
+                  )
+                }
+                disabled={!fullscreen.supported}
+                onClick={fullscreen.toggle}
+              />
+            )}
+            {options.snapshot && (
+              <SnapshotMenu
+                canvasAvailable={snapshotAvailable}
+                clipboardAvailable={clipboardImageAvailable}
+                variables={variables}
+                onDownload={onSnapshotDownload}
+                onCopy={onSnapshotCopy}
+              />
+            )}
+          </div>
+        )}
       </div>
       <SymbolSearchDialog
         open={activeDialog === 'symbol'}

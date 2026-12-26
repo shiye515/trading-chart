@@ -13,6 +13,56 @@ import { DrawingToolMenu } from './DrawingToolMenu.js'
 afterEach(cleanup)
 
 describe('DrawingToolMenu', () => {
+  it('filters hidden tools and renders nothing for an empty group', () => {
+    const onSelect = vi.fn()
+    const { rerender } = render(
+      <DrawingToolMenu
+        group="lines"
+        tool="cursor"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+        hiddenTools={[
+          'trendLine',
+          'arrowLine',
+          'polyline',
+          'curve',
+          'doubleCurve',
+          'horizontalLine',
+          'horizontalRay',
+          'verticalLine',
+          'crossLine',
+          'extendedLine',
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Ray' }))
+    expect(
+      screen.getAllByRole('menuitemradio').map((item) => item.textContent),
+    ).toEqual(['Ray'])
+    rerender(
+      <DrawingToolMenu
+        group="lines"
+        tool="cursor"
+        onSelect={onSelect}
+        variables={themeVariables(lightTheme)}
+        hiddenTools={[
+          'trendLine',
+          'arrowLine',
+          'polyline',
+          'curve',
+          'doubleCurve',
+          'horizontalLine',
+          'horizontalRay',
+          'verticalLine',
+          'crossLine',
+          'extendedLine',
+          'ray',
+        ]}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Trend line' })).toBeNull()
+  })
+
   it('lists radio line modes and returns the selected mode', async () => {
     const onSelect = vi.fn()
     render(
